@@ -1,5 +1,6 @@
 import {
   List,
+  Locate,
   Run,
   Statuses,
   UpdateSettings,
@@ -8,9 +9,8 @@ import {
   OpenConfiguration,
 } from '../../bindings/github.com/shdeen/saferm/cmd/saferm-app/operationservice';
 import {
-  Source,
-  Destination,
-  Directory,
+  ChooseDirectory,
+  ChooseFile,
 } from '../../bindings/github.com/shdeen/saferm/cmd/saferm-app/filedialogs';
 import type { Request } from '../../bindings/github.com/shdeen/saferm/internal/saferm/models';
 import type { Settings } from '../../bindings/github.com/shdeen/saferm/internal/config/models';
@@ -29,11 +29,14 @@ export type {
 } from '../../bindings/github.com/shdeen/saferm/internal/saferm/models';
 /** History record of one delete or move, generated from Go. */
 export type { Action } from '../../bindings/github.com/shdeen/saferm/internal/store/models';
-/** History page and operation response types that the desktop service returns. */
+/** History page, record location, and operation response types that the desktop service returns. */
 export type {
+  ActionLocation,
   ActionPage,
   OperationResponse,
 } from '../../bindings/github.com/shdeen/saferm/cmd/saferm-app/models';
+/** What became of a request: completed, confirmation, pending, canceled, or failed. */
+export { Outcome } from '../../bindings/github.com/shdeen/saferm/cmd/saferm-app/models';
 /** Configuration values shared with the command-line application. */
 export type { Settings } from '../../bindings/github.com/shdeen/saferm/internal/config/models';
 
@@ -42,20 +45,17 @@ export const getOperationPage = List;
 /** Returns each status code keyed by its status name. */
 export const getOperationStatuses = Statuses;
 /**
- * Prompts for an existing file or directory. Returns the selected path, or an empty
- * string on cancellation.
+ * Returns whether history holds the action, which of the supplied type and status filters
+ * include it, and the page that shows it under those filters.
  */
-export const chooseSourcePath = Source;
-/**
- * Prompts for a new path, proposing the base name of the supplied source path. Returns the
- * selected path, or an empty string on cancellation.
- */
-export const chooseDestinationPath = Destination;
+export const locateOperation = Locate;
+/** Prompts for an existing file. Returns the selected path, or an empty string on cancellation. */
+export const chooseFile = ChooseFile;
 /**
  * Prompts for an existing directory, starting in the supplied directory when it exists.
  * Returns the selected path, or an empty string on cancellation.
  */
-export const chooseDirectory = Directory;
+export const chooseDirectory = ChooseDirectory;
 /** Reports whether the path names an existing directory. */
 export const directoryExists: (directoryPath: string) => Promise<boolean> = DirectoryExists;
 /** Reports whether the review pattern is malformed. */
@@ -72,6 +72,8 @@ export function updateSettings(changes: Partial<Settings>) {
     return UpdateSettings({
       trashPath: null,
       retainPeriod: null,
+      listLimit: null,
+      cliNoNotify: null,
       requireReview: null,
       path: '',
       external: false,
@@ -101,13 +103,15 @@ export function runOperation(request: Partial<Request>) {
       Decision: '',
       Type: '',
       Status: '',
-      Overwrite: false,
       Force: false,
       Orphans: false,
       Default: false,
       Setup: false,
       Reset: false,
       Confirmed: false,
+      ConfirmedOccupant: null,
+      CLI: false,
+      Foreground: false,
       ...request,
     });
   }

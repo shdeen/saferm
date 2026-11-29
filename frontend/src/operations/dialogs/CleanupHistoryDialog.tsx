@@ -3,20 +3,17 @@ import { Button, Checkbox, Group, Modal, Stack, Text } from '@mantine/core';
 import { appstrings } from '../../shared/text';
 import type { OperationDialogProps } from './OperationDialogProps';
 
-/** Submits a history cleanup with the chosen orphan option and closes after success. */
-export function CleanupHistoryDialog({ busy, perform, onClose }: OperationDialogProps) {
+/** Hands over a history cleanup request with the chosen orphan option. */
+export function CleanupHistoryDialog({ busy, hidden, onSubmit, onClose }: OperationDialogProps) {
   const [orphans, setOrphans] = useState(false);
-  async function cleanup() {
-    if (await perform({ Command: 'cleanup', Orphans: orphans })) onClose();
-  }
   return (
     <Modal
-      opened
+      opened={!hidden}
+      keepMounted
       onClose={onClose}
       title={appstrings.maintenance}
       closeOnClickOutside={!busy}
       closeOnEscape={!busy}
-      withCloseButton={!busy}
     >
       <Stack>
         <Text size="sm">{appstrings.cleanupDescription}</Text>
@@ -29,11 +26,16 @@ export function CleanupHistoryDialog({ busy, perform, onClose }: OperationDialog
           }}
           disabled={busy}
         />
-        <Group justify="flex-end">
+        <Group justify="flex-end" gap="xs">
           <Button variant="default" onClick={onClose} disabled={busy}>
             {appstrings.cancel}
           </Button>
-          <Button onClick={cleanup} loading={busy}>
+          <Button
+            onClick={function cleanup() {
+              onSubmit({ Command: 'cleanup', Orphans: orphans });
+            }}
+            loading={busy}
+          >
             {appstrings.cleanupSubmit}
           </Button>
         </Group>

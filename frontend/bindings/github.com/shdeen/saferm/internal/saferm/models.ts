@@ -6,6 +6,9 @@
 import * as config$0 from "../config/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as filesystem$0 from "../filesystem/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as store$0 from "../store/models.js";
 
 /**
@@ -15,6 +18,7 @@ import * as store$0 from "../store/models.js";
  * bindings spell the same fields in a different letter case.
  *   - Prompt: the question template without a terminal answer hint; it may refer to .Path, .MoveID, and .BlockerID
  *   - Path: the item that would be replaced
+ *   - Occupant: the item that a move or restore would replace, as it was observed for this question; the caller returns it in Request.ConfirmedOccupant with its confirmation. Nil for other questions
  *   - DefaultYes: whether an empty answer gives consent
  *   - MoveID: the move named by a combined decision, or zero for other questions
  *   - BlockerID: that move's occupying delete, or zero for other questions
@@ -25,6 +29,7 @@ export interface Confirmation {
     "defaultYes": boolean;
     "moveID"?: number;
     "blockerID"?: number;
+    "occupant"?: filesystem$0.ObservedItem | null;
 }
 
 /**
@@ -35,13 +40,15 @@ export interface Confirmation {
  *   - Decision: store.ApproveDecision or store.DenyDecision, for dispose
  *   - Type: the action type that list returns, or empty for both types
  *   - Status: the status name or code that list returns, or empty for every status
- *   - Overwrite: whether move or restore may replace an occupant through a recoverable delete
- *   - Force: whether move or restore skips replacement confirmation; review still applies
+ *   - Force: whether move or restore replaces an occupant, through a recoverable delete, without asking for confirmation; review still applies
  *   - Orphans: whether cleanup also deletes records whose files are missing
  *   - Default: whether config returns the embedded defaults instead of the loaded settings
  *   - Setup: whether config installs the default configuration file
  *   - Reset: whether that installation may replace an existing configuration file
  *   - Confirmed: whether the caller confirmed the Confirmation that an earlier Run returned
+ *   - ConfirmedOccupant: the Occupant of the Confirmation that the caller confirmed; a confirmed move or restore replaces the item at its target only while that item still matches it
+ *   - CLI: whether the command line made the request; the cli-no-notify setting then keeps the pending actions that the request saves from being pushed to SafeRM Notify
+ *   - Foreground: whether the caller of a restore shows its outcome to the user itself, so that the pending occupying delete that the restore saves is not pushed to SafeRM Notify
  */
 export interface Request {
     "ExtraArguments": string[] | null;
@@ -56,13 +63,15 @@ export interface Request {
     "Decision": string;
     "Type": string;
     "Status": string;
-    "Overwrite": boolean;
     "Force": boolean;
     "Orphans": boolean;
     "Default": boolean;
     "Setup": boolean;
     "Reset": boolean;
     "Confirmed": boolean;
+    "ConfirmedOccupant": filesystem$0.ObservedItem | null;
+    "CLI": boolean;
+    "Foreground": boolean;
 }
 
 /**

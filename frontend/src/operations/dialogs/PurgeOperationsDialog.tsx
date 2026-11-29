@@ -1,35 +1,25 @@
 import { Button, Group, Modal, Stack, Text } from '@mantine/core';
 import type { Action } from '../../bridge/operations';
 import { appstrings } from '../../shared/text';
+import { WholePath } from '../PathText';
 import type { OperationDialogProps } from './OperationDialogProps';
 
-/**
- * Submits the selected actions for permanent deletion and closes when the request
- * finishes, whether or not every item was deleted.
- */
+/** Lists the actions whose items would be permanently deleted and hands over the request to delete them. */
 export function PurgeOperationsDialog({
   actions,
   busy,
-  perform,
+  hidden,
+  onSubmit,
   onClose,
 }: OperationDialogProps & { actions: Action[] }) {
-  async function purge() {
-    await perform({
-      Command: 'purge',
-      IDs: actions.map(function actionID(action) {
-        return String(action.id);
-      }),
-    });
-    onClose();
-  }
   return (
     <Modal
-      opened
+      opened={!hidden}
+      keepMounted
       onClose={onClose}
       title={appstrings.purgeTitle}
       closeOnClickOutside={!busy}
       closeOnEscape={!busy}
-      withCloseButton={!busy}
     >
       <Stack>
         <Text size="sm">{appstrings.purgeDescription}</Text>
@@ -37,16 +27,28 @@ export function PurgeOperationsDialog({
           {actions.map(function purgePath(action) {
             return (
               <Text key={action.id} size="sm" className="path-block">
-                #{action.id} {action.source}
+                <span className="operation-id">#{action.id}</span>{' '}
+                <WholePath path={action.source} />
               </Text>
             );
           })}
         </div>
-        <Group justify="flex-end">
+        <Group justify="flex-end" gap="xs">
           <Button variant="default" onClick={onClose} disabled={busy}>
             {appstrings.cancel}
           </Button>
-          <Button color="red" onClick={purge} loading={busy}>
+          <Button
+            color="red"
+            onClick={function purge() {
+              onSubmit({
+                Command: 'purge',
+                IDs: actions.map(function actionID(action) {
+                  return String(action.id);
+                }),
+              });
+            }}
+            loading={busy}
+          >
             {appstrings.purge}
           </Button>
         </Group>

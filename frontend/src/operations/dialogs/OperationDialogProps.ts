@@ -4,10 +4,12 @@ import type { Request } from '../../bridge/operations';
 export type OperationDialogProps = {
   /** Whether an operation is running. */
   busy: boolean;
-  onClose: () => void;
   /**
-   * Submits a request. Resolves to true only when the operation finishes without an
-   * error and without asking for confirmation.
+   * Whether the dialog is out of view while a reported failure is shown. A hidden dialog
+   * keeps what was entered in it.
    */
-  perform: (request: Partial<Request>) => Promise<boolean>;
+  hidden: boolean;
+  onClose: () => void;
+  /** Hands over the request. The dialog's owner closes the dialog and shows what follows. */
+  onSubmit: (request: Partial<Request>) => void;
 };

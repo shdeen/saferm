@@ -9,6 +9,23 @@ import * as saferm$0 from "../../internal/saferm/models.js";
 import * as store$0 from "../../internal/store/models.js";
 
 /**
+ * ActionLocation says where the history list shows one action.
+ * 
+ * Note: the fields are listed by their Go names. The generated TypeScript
+ * bindings spell the same fields in a different letter case.
+ *   - Exists: whether history holds the action
+ *   - TypeFilter: the supplied type filter when the action matches it, and empty otherwise
+ *   - StatusFilter: the supplied status filter when the action matches it, and empty otherwise
+ *   - Page: the 1-based page that holds the action under TypeFilter and StatusFilter
+ */
+export interface ActionLocation {
+    "exists": boolean;
+    "typeFilter": string;
+    "statusFilter": string;
+    "page": number;
+}
+
+/**
  * ActionPage contains one page of the actions that match the List filters.
  * 
  * Note: the fields are listed by their Go names. The generated TypeScript
@@ -28,10 +45,35 @@ export interface ActionPage {
 
 /**
  * OperationResponse carries an operation's result together with its error
- * message, which is empty on success. A Go error return would make Wails reject
- * the call and discard the result.
+ * message, which is empty on success, and its outcome. A Go error return would
+ * make Wails reject the call and discard the result.
  */
 export interface OperationResponse {
     "result": saferm$0.Result;
     "error": string;
+    "outcome": Outcome;
 }
+
+/**
+ * Outcome names what became of a request that Run carried out.
+ */
+export enum Outcome {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Outcomes of a request.
+     *   - Completed: the request finished, or it looked something up
+     *   - Confirmation: nothing changed, and Result.Confirmation holds the question to ask first
+     *   - Pending: the request awaits a review decision: the delete or move that it asked for was saved pending, or its restore waits for the pending delete of the item at the original path
+     *   - Canceled: the request was canceled before it finished
+     *   - Failed: the request reported an error, which Result's actions and problems may accompany
+     */
+    Completed = "completed",
+    Confirmation = "confirmation",
+    Pending = "pending",
+    Canceled = "canceled",
+    Failed = "failed",
+};

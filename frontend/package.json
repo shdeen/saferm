@@ -12,6 +12,7 @@
     "format:check": "prettier --check ."
   },
   "dependencies": {
+    "@fontsource-variable/source-sans-3": "5.3.1",
     "@mantine/core": "^8.3.0",
     "@mantine/hooks": "^8.3.0",
     "@wailsio/runtime": "3.1.0",

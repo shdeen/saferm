@@ -20,6 +20,7 @@
  *   - Failure: the diagnostics of every failed operation on the action, one per line
  *   - Operation: the operation that was most recently started on the action
  *   - InProgress: whether an operation has claimed the action and not finished, because it is running or was interrupted
+ *   - ObservedSource: the source as it was observed when the action was requested, so that approval can require the same unchanged item; nil for an action that was saved without one. It is not part of the action's JSON
  */
 export interface Action {
     "id": number;

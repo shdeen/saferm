@@ -11,27 +11,19 @@
 import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
 
 /**
- * Destination prompts for a new path, proposing the source's base name, and
- * returns the selected path, or an empty path on cancellation. It creates
- * nothing at the selected path.
- */
-export function Destination(sourcePath: string): $CancellablePromise<string> {
-    return $Call.ByID(2312720891, sourcePath);
-}
-
-/**
- * Directory prompts for an existing directory and returns the selected path, or
+ * ChooseDirectory prompts for an existing directory and returns the selected path, or
  * an empty path on cancellation. The dialog opens in the supplied directory when
  * that directory exists.
  */
-export function Directory(currentPath: string): $CancellablePromise<string> {
-    return $Call.ByID(470220476, currentPath);
+export function ChooseDirectory(currentPath: string): $CancellablePromise<string> {
+    return $Call.ByID(4068976255, currentPath);
 }
 
 /**
- * Source prompts for an existing file or directory and returns the selected
- * path, or an empty path on cancellation.
+ * ChooseFile prompts for an existing file and returns the selected path, or an empty
+ * path on cancellation. The dialog shows hidden files and offers no
+ * directories for selection.
  */
-export function Source(): $CancellablePromise<string> {
-    return $Call.ByID(855778780);
+export function ChooseFile(): $CancellablePromise<string> {
+    return $Call.ByID(1729900098);
 }

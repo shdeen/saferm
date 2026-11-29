@@ -1,49 +1,41 @@
-import { useState } from 'react';
-import { Button, Checkbox, Group, Modal, Stack, Text } from '@mantine/core';
+import { Button, Group, Modal, Stack, Text } from '@mantine/core';
 import type { Action } from '../../bridge/operations';
 import { appstrings } from '../../shared/text';
+import { WholePath } from '../PathText';
 import type { OperationDialogProps } from './OperationDialogProps';
 
-/** Submits a restore request with the chosen overwrite permission and closes after success. */
+/** Shows the original path of an action and hands over the request to restore it. */
 export function RestoreOperationDialog({
   action,
   busy,
-  perform,
+  hidden,
+  onSubmit,
   onClose,
 }: OperationDialogProps & { action: Action }) {
-  const [overwrite, setOverwrite] = useState(false);
-  async function restore() {
-    if (await perform({ Command: 'restore', ID: String(action.id), Overwrite: overwrite }))
-      onClose();
-  }
   return (
     <Modal
-      opened
+      opened={!hidden}
+      keepMounted
       onClose={onClose}
       title={appstrings.restoreTitle}
       closeOnClickOutside={!busy}
       closeOnEscape={!busy}
-      withCloseButton={!busy}
     >
       <Stack>
         <Text size="sm">{appstrings.restoreDescription}</Text>
         <Text size="sm" className="path-block">
-          {action.source}
+          <WholePath path={action.source} />
         </Text>
-        <Checkbox
-          label={appstrings.overwrite}
-          description={appstrings.overwriteDescription}
-          checked={overwrite}
-          onChange={function allowOverwrite(event) {
-            setOverwrite(event.currentTarget.checked);
-          }}
-          disabled={busy}
-        />
-        <Group justify="flex-end">
+        <Group justify="flex-end" gap="xs">
           <Button variant="default" onClick={onClose} disabled={busy}>
             {appstrings.cancel}
           </Button>
-          <Button onClick={restore} loading={busy}>
+          <Button
+            onClick={function restore() {
+              onSubmit({ Command: 'restore', ID: String(action.id) });
+            }}
+            loading={busy}
+          >
             {appstrings.restore}
           </Button>
         </Group>

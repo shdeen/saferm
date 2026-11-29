@@ -8,8 +8,11 @@ const refreshInterval = 5000;
  * Loads one page of operation history with the status codes, and keeps both current.
  * It starts unfiltered on page one, with twenty operations per page. It reloads when a
  * filter, the page, or the revision changes, when the window gains focus, and
- * periodically while the document is visible. It discards a response when a newer
- * request has started. Changing a filter or the page size returns to page one.
+ * periodically while the document is visible. The page on display stays until its
+ * replacement has loaded, and `loading` is true only until the first page has loaded or
+ * failed. It discards a response when a newer request has started. Changing a filter or
+ * the page size returns to page one. `showPage` sets both filters and the page together
+ * and reads the list again, also when they are the ones on display.
  */
 export function useOperationHistory(revision: number) {
   const [history, setHistory] = useState<ActionPage>();
@@ -20,6 +23,7 @@ export function useOperationHistory(revision: number) {
   const [pageSize, setPageSize] = useState(20);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [shownPages, setShownPages] = useState(0);
   const requestSequence = useRef(0);
 
   const refresh = useCallback(
@@ -45,7 +49,6 @@ export function useOperationHistory(revision: number) {
 
   useEffect(
     function refreshOnChange() {
-      setLoading(true);
       void refresh();
       function refreshWhenVisible() {
         if (!document.hidden) void refresh();
@@ -58,7 +61,7 @@ export function useOperationHistory(revision: number) {
         window.removeEventListener('focus', refreshWhenVisible);
       };
     },
-    [refresh, revision],
+    [refresh, revision, shownPages],
   );
 
   function filterStatus(status: string) {
@@ -73,6 +76,14 @@ export function useOperationHistory(revision: number) {
     setPageSize(size);
     setPageNumber(1);
   }
+  function showPage(actionType: string, status: string, page: number) {
+    setTypeFilter(actionType);
+    setStatusFilter(status);
+    setPageNumber(page);
+    setShownPages(function countShownPage(previousCount) {
+      return previousCount + 1;
+    });
+  }
 
   return {
     history,
@@ -84,6 +95,7 @@ export function useOperationHistory(revision: number) {
     pageSize,
     resizePage,
     setPageNumber,
+    showPage,
     error,
     loading,
     refresh,

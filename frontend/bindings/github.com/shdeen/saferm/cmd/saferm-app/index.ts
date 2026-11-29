@@ -10,7 +10,12 @@ export {
     WindowService
 };
 
+export {
+    Outcome
+} from "./models.js";
+
 export type {
+    ActionLocation,
     ActionPage,
     OperationResponse
 } from "./models.js";

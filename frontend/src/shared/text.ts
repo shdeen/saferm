@@ -16,13 +16,18 @@ export function formatText(
   );
 }
 
-/** Returns the final nonempty path segment for either path separator. */
-export function fileName(filePath: string): string {
-  return filePath.split(/[\\/]/).filter(Boolean).at(-1) ?? filePath;
-}
-
 /** Formats a timestamp in the local date and time format, or returns the unset label. */
 export function formatDate(timestamp?: string): string {
   if (!timestamp) return appstrings.unset;
   return new Date(timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+/** Formats the calendar date of a timestamp in the local format, as in "Nov 28, 2026". */
+export function formatDay(timestamp: string): string {
+  return new Date(timestamp).toLocaleDateString(undefined, { dateStyle: 'medium' });
+}
+
+/** Formats the time of day of a timestamp in the local format, as in "2:45 AM". */
+export function formatTime(timestamp: string): string {
+  return new Date(timestamp).toLocaleTimeString(undefined, { timeStyle: 'short' });
 }

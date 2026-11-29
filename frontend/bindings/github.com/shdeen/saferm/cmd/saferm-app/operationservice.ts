@@ -40,6 +40,17 @@ export function List(actionType: string, status: string, page: number, pageSize:
 }
 
 /**
+ * Locate returns where List shows the action that has the ID, given the type
+ * and status filters in use and the page size. A filter that the action does
+ * not match is dropped, so that the action is on the returned page under the
+ * filters that the location keeps. Locate reports an ID that history does not
+ * hold as an action that does not exist, with no error.
+ */
+export function Locate(actionID: number, actionType: string, status: string, pageSize: number): $CancellablePromise<$models.ActionLocation> {
+    return $Call.ByID(1363157230, actionID, actionType, status, pageSize);
+}
+
+/**
  * OpenConfiguration opens the configuration file in its associated application.
  */
 export function OpenConfiguration(): $CancellablePromise<void> {
@@ -55,8 +66,9 @@ export function RuleMalformed(pattern: string): $CancellablePromise<boolean> {
 }
 
 /**
- * Run carries out the request through saferm.Run and returns the result with
- * any error as text.
+ * Run carries out the request through saferm.Run, as the desktop request that
+ * adaptRequest returns for it, and returns the result with any error as text
+ * and with the outcome that nameOutcome returns.
  */
 export function Run(request: saferm$0.Request | null): $CancellablePromise<$models.OperationResponse> {
     return $Call.ByID(4235554361, request);
