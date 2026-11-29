@@ -3,13 +3,18 @@ package store
 // Invariants tested:
 //  1. Storage failures: Closed or corrupt storage returns identifiable errors without partial records.
 //  2. Pair rollback: Any rejected pair write or commit saves neither action and exposes no assigned ID.
+//  3. Claims for unchanged items: A claim for the unchanged item of a request holds the database to itself before it checks the source, so no other connection can delay the claim after the check.
 
 import (
+	"database/sql"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
 	"github.com/shdeen/saferm/internal/errs"
+	"github.com/shdeen/saferm/internal/filesystem"
 )
 
 // TestStorageFailures verifies invariant #1: Storage failures.
@@ -147,5 +152,88 @@ func TestPairRollback(t *testing.T) {
 
 	if !t.Failed() {
 		t.Log("✓ every pair write failure rolls back")
+	}
+}
+
+// TestUnchangedClaimLock verifies invariant #3: Claims for unchanged items.
+// Test class: Expanded.
+// Test layer: Hardening/adversarial.
+// Test kind: Permanent.
+// What is under test:
+// A second connection holds a read transaction on the history, and the
+// claiming connection does not wait for a busy database. The supplied action
+// holds an observation that its source file does not match. A claim for the
+// unchanged item then returns the write error and not the changed-item error,
+// because the source is not checked before the database is held, and it leaves
+// the stored action and the supplied action unchanged. After the read
+// transaction ends, the same claim with the matching observation succeeds.
+func TestUnchangedClaimLock(t *testing.T) {
+	history := openHistory(t)
+
+	source := filepath.Join(t.TempDir(), "source.txt")
+	if err := os.WriteFile(source, []byte("contents"), 0o600); err != nil {
+		t.Fatalf("💣 fixture file: %v", err)
+	}
+
+	requested, err := filesystem.ObserveItem(source)
+	if err != nil {
+		t.Fatalf("💣 fixture observation: %v", err)
+	}
+
+	action := Action{Type: "move", Status: Pending, Reason: "relocate", Source: source, Destination: source + " moved", ObservedSource: &requested}
+	if err = history.Create(t.Context(), &action); err != nil {
+		t.Fatalf("💣 fixture action: %v", err)
+	}
+
+	if _, err = history.database.ExecContext(t.Context(), `PRAGMA busy_timeout=0`); err != nil {
+		t.Fatalf("💣 busy timeout: %v", err)
+	}
+
+	otherHandle, err := sql.Open("sqlite", history.path)
+	if err != nil {
+		t.Fatalf("💣 second handle: %v", err)
+	}
+	defer otherHandle.Close()
+
+	reader, err := otherHandle.Conn(t.Context())
+	if err != nil {
+		t.Fatalf("💣 second connection: %v", err)
+	}
+	defer reader.Close()
+
+	var recordedActions int
+	if _, err = reader.ExecContext(t.Context(), `BEGIN`); err == nil {
+		err = reader.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM actions`).Scan(&recordedActions)
+	}
+
+	if err != nil || recordedActions != 1 {
+		t.Fatalf("💣 read transaction: %d, %v", recordedActions, err)
+	}
+
+	unmatched := requested
+	unmatched.Size++
+	action.ObservedSource = &unmatched
+	unclaimed := action
+
+	if err = history.ClaimUnchanged(t.Context(), &action, "move", "approve"); !errors.Is(err, errs.ErrDatabaseWrite) || errors.Is(err, errs.ErrFileChanged) || !reflect.DeepEqual(action, unclaimed) {
+		t.Errorf("✗ claim while another connection reads: %v, %+v", err, action)
+	}
+
+	if _, err = reader.ExecContext(t.Context(), `ROLLBACK`); err != nil {
+		t.Fatalf("💣 end read transaction: %v", err)
+	}
+
+	if stored, err := history.Get(t.Context(), action.ID); err != nil || stored.InProgress || stored.Decision != "" || !stored.UpdatedAt.Equal(unclaimed.UpdatedAt) {
+		t.Errorf("✗ a refused claim changed the stored action: %+v, %v", stored, err)
+	}
+
+	action.ObservedSource = &requested
+
+	if err = history.ClaimUnchanged(t.Context(), &action, "move", "approve"); err != nil || !action.InProgress {
+		t.Errorf("✗ claim after the reader finished: %v, %+v", err, action)
+	}
+
+	if !t.Failed() {
+		t.Log("✓ a claim for an unchanged item holds the database before it checks the source")
 	}
 }

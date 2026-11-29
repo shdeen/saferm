@@ -1,20 +1,24 @@
 import { MantineProvider } from '@mantine/core';
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Sidebar } from './Sidebar';
+import { theme } from './theme';
 import { appstrings } from '../shared/text';
 
 function ignoreSidebarCommand() {}
 
-function renderSidebar() {
+const startOperation = vi.fn();
+
+function renderSidebar(busy = false) {
   return render(
-    <MantineProvider env="test">
+    <MantineProvider env="test" theme={theme}>
       <Sidebar
         section="operations"
         onNavigate={ignoreSidebarCommand}
+        onCreate={startOperation}
         onCleanup={ignoreSidebarCommand}
-        busy={false}
+        busy={busy}
       />
     </MantineProvider>,
   );
@@ -30,8 +34,22 @@ function logoFiles(sidebar: HTMLElement) {
   });
 }
 
+/** Makes every media query of the window match or not, as a window narrow enough to collapse the sidebar does. */
+function setMediaQueriesMatching(matches: boolean) {
+  vi.mocked(window.matchMedia).mockImplementation(function matchMedia(query: string) {
+    return {
+      matches,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    } as unknown as MediaQueryList;
+  });
+}
+
 afterEach(function resetColorScheme() {
   cleanup();
+  setMediaQueriesMatching(false);
+  startOperation.mockReset();
   window.localStorage.clear();
   document.documentElement.removeAttribute('data-mantine-color-scheme');
 });
@@ -71,5 +89,199 @@ describe('Sidebar logo', function logoTests() {
     expect(darkFiles).toHaveLength(2);
     expect(darkFiles[0]).not.toBe(lightFiles[0]);
     expect(darkFiles[1]).not.toBe(lightFiles[1]);
+  });
+});
+
+describe('Sidebar control for a new operation', function newOperationTests() {
+  function openingControl() {
+    return screen.getByRole('button', { name: appstrings.newOperation });
+  }
+
+  // Kind: permanent. The control opens in place to show the two commands, and a chosen command starts its type and closes the group.
+  it.each([
+    [appstrings.newDelete, 'delete'],
+    [appstrings.newMove, 'move'],
+  ])(
+    'starts an operation from the command %s',
+    async function startFromCommand(commandName, operationType) {
+      const user = userEvent.setup();
+      renderSidebar();
+      await user.click(openingControl());
+      expect(openingControl()).toHaveAttribute('aria-expanded', 'true');
+      const commands = within(
+        screen.getByRole('group', { name: appstrings.newOperation }),
+      ).getAllByRole('button');
+      expect(
+        commands.map(function commandText(command) {
+          return command.textContent;
+        }),
+      ).toEqual([appstrings.newDelete, appstrings.newMove]);
+      await user.click(screen.getByRole('button', { name: commandName }));
+      expect(startOperation).toHaveBeenCalledTimes(1);
+      expect(startOperation).toHaveBeenCalledWith(operationType);
+      expect(screen.queryByRole('group', { name: appstrings.newOperation })).toBeNull();
+      expect(openingControl()).toHaveAttribute('aria-expanded', 'false');
+    },
+  );
+
+  // Kind: permanent. Until the control is opened, the sidebar offers no delete command and no move command.
+  it('offers no delete or move command until it is opened', function closedGroup() {
+    renderSidebar();
+    expect(openingControl()).toHaveTextContent(appstrings.newOperation);
+    expect(openingControl()).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: appstrings.newDelete })).toBeNull();
+    expect(screen.queryByRole('button', { name: appstrings.newMove })).toBeNull();
+  });
+
+  // Kind: permanent. The control closes the group that it opened.
+  it('closes the open group when it is activated again', async function closeAgain() {
+    const user = userEvent.setup();
+    renderSidebar();
+    await user.click(openingControl());
+    await user.click(openingControl());
+    expect(screen.queryByRole('button', { name: appstrings.newDelete })).toBeNull();
+    expect(openingControl()).toHaveAttribute('aria-expanded', 'false');
+    expect(startOperation).not.toHaveBeenCalled();
+  });
+
+  // Kind: permanent. The open group closes when the pointer is pressed outside it, without starting an operation.
+  it('closes the open group when the pointer is pressed elsewhere', async function pressElsewhere() {
+    const user = userEvent.setup();
+    renderSidebar();
+    await user.click(openingControl());
+    await user.click(screen.getByRole('button', { name: appstrings.settings }));
+    await waitFor(function groupClosed() {
+      expect(screen.queryByRole('button', { name: appstrings.newDelete })).toBeNull();
+    });
+    expect(openingControl()).toHaveAttribute('aria-expanded', 'false');
+    expect(startOperation).not.toHaveBeenCalled();
+  });
+
+  // Kind: permanent. A press of the secondary or the middle button outside the open group closes it.
+  it.each(['[MouseRight]', '[MouseMiddle]'])(
+    'closes the open group when the button %s is pressed elsewhere',
+    async function otherButtonPress(pressedButton) {
+      const user = userEvent.setup();
+      renderSidebar();
+      await user.click(openingControl());
+      await user.pointer({
+        keys: pressedButton,
+        target: screen.getByRole('button', { name: appstrings.settings }),
+      });
+      await waitFor(function groupClosed() {
+        expect(screen.queryByRole('button', { name: appstrings.newDelete })).toBeNull();
+      });
+    },
+  );
+
+  // Kind: permanent. The open group closes when keyboard focus leaves it, without starting an operation.
+  it('closes the open group when keyboard focus leaves it', async function focusLeaves() {
+    const user = userEvent.setup();
+    renderSidebar();
+    act(function focusControl() {
+      openingControl().focus();
+    });
+    await user.keyboard('{Enter}');
+    await user.tab();
+    await user.tab();
+    expect(screen.getByRole('button', { name: appstrings.newMove })).toHaveFocus();
+    await user.tab();
+    expect(screen.queryByRole('button', { name: appstrings.newMove })).toBeNull();
+    expect(openingControl()).toHaveAttribute('aria-expanded', 'false');
+    expect(startOperation).not.toHaveBeenCalled();
+  });
+
+  // Kind: permanent. Escape closes the group, starts no operation, and returns keyboard focus to the control.
+  it('closes the group on Escape without starting an operation', async function escapeGroup() {
+    const user = userEvent.setup();
+    renderSidebar();
+    await user.click(openingControl());
+    await user.tab();
+    expect(screen.getByRole('button', { name: appstrings.newDelete })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('button', { name: appstrings.newDelete })).toBeNull();
+    expect(startOperation).not.toHaveBeenCalled();
+    expect(openingControl()).toHaveFocus();
+  });
+
+  // Kind: permanent. The keyboard alone opens the group, moves to a command, and chooses it.
+  it('starts an operation with the keyboard alone', async function keyboardGroup() {
+    const user = userEvent.setup();
+    renderSidebar();
+    act(function focusControl() {
+      openingControl().focus();
+    });
+    await user.keyboard('{Enter}');
+    await user.tab();
+    await user.tab();
+    expect(screen.getByRole('button', { name: appstrings.newMove })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(startOperation).toHaveBeenCalledWith('move');
+  });
+
+  // Kind: permanent. The control cannot be used while an operation is being carried out.
+  it('is disabled while the app is busy', function busyControl() {
+    renderSidebar(true);
+    expect(openingControl()).toBeDisabled();
+  });
+});
+
+describe('Collapsed sidebar', function collapsedSidebarTests() {
+  /** Milliseconds that outlast the delay before a tooltip opens. */
+  const tooltipWait = 600;
+  const namedControls = [
+    appstrings.newOperation,
+    appstrings.operations,
+    appstrings.maintenance,
+    appstrings.help,
+    appstrings.darkMode,
+    appstrings.settings,
+  ];
+
+  // Kind: permanent. In a window narrow enough to collapse the sidebar to icons, each control of the sidebar shows its name in a tooltip on keyboard focus.
+  it.each(namedControls)(
+    'shows the name of %s in a tooltip when the sidebar is collapsed',
+    async function collapsedTooltip(controlName) {
+      setMediaQueriesMatching(true);
+      const user = userEvent.setup();
+      renderSidebar();
+      await user.tab();
+      act(function focusControl() {
+        screen.getByRole('button', { name: controlName }).focus();
+      });
+      expect(await screen.findByRole('tooltip')).toHaveTextContent(controlName);
+    },
+  );
+
+  // Kind: permanent. In the collapsed sidebar, the two commands of the open group show their names in tooltips on keyboard focus.
+  it.each([appstrings.newDelete, appstrings.newMove])(
+    'shows the name of the command %s in a tooltip when the sidebar is collapsed',
+    async function collapsedCommandTooltip(commandName) {
+      setMediaQueriesMatching(true);
+      const user = userEvent.setup();
+      renderSidebar();
+      await user.click(screen.getByRole('button', { name: appstrings.newOperation }));
+      await user.tab();
+      act(function focusCommand() {
+        screen.getByRole('button', { name: commandName }).focus();
+      });
+      expect(await screen.findByRole('tooltip')).toHaveTextContent(commandName);
+    },
+  );
+
+  // Kind: permanent. A wide sidebar prints the names of its controls and shows no tooltip for them.
+  it('shows no tooltip for a control whose name the wide sidebar prints', async function wideSidebar() {
+    const user = userEvent.setup();
+    renderSidebar();
+    await user.tab();
+    act(function focusControl() {
+      screen.getByRole('button', { name: appstrings.settings }).focus();
+    });
+    await act(async function waitPastTooltipDelay() {
+      await new Promise(function afterDelay(resolve) {
+        setTimeout(resolve, tooltipWait);
+      });
+    });
+    expect(screen.queryByRole('tooltip')).toBeNull();
   });
 });

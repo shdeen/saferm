@@ -4,6 +4,7 @@ package filesystem
 //  1. Path resolution: Missing destination components remain under the resolved existing parent.
 //  2. Home expansion: Leading home components expand with either supported separator.
 //  3. Directory parents: A file cannot serve as a parent of a resolved destination.
+//  4. Move targets: A file moved to an existing directory is received by the item of the file's name inside that directory, and every other move is received by its destination.
 
 import (
 	"errors"
@@ -109,5 +110,65 @@ func TestFileParents(t *testing.T) {
 
 	if !t.Failed() {
 		t.Log("✓ resolved parents must be directories")
+	}
+}
+
+// TestResolveMove verifies invariant #4: Move targets.
+// Test class: Expanded.
+// Test layer: Coverage.
+// Test kind: Permanent.
+// What is under test:
+// A file moved to an existing directory, or to a symbolic link that points to
+// one, is received by the item of the file's name inside the real directory.
+// A file moved to a free path or to the path of another file keeps that path.
+// A directory, a symbolic link, and a missing source that move to an existing
+// directory keep the directory's path. No case creates or changes an item.
+func TestResolveMove(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatalf("💣 fixture home: %v", err)
+	}
+
+	movingFile, movingDirectory, movingLink := filepath.Join(home, "deep", "notes.txt"), filepath.Join(home, "moving"), filepath.Join(home, "link")
+	existingDirectory, directoryLink, otherFile := filepath.Join(home, "folder"), filepath.Join(home, "folder-link"), filepath.Join(home, "other.txt")
+
+	for _, directory := range []string{filepath.Dir(movingFile), movingDirectory, existingDirectory} {
+		if err := os.Mkdir(directory, 0o700); err != nil {
+			t.Fatalf("💣 fixture directory: %v", err)
+		}
+	}
+
+	for _, file := range []string{movingFile, otherFile} {
+		if err := os.WriteFile(file, []byte("contents"), 0o600); err != nil {
+			t.Fatalf("💣 fixture file: %v", err)
+		}
+	}
+
+	for link, target := range map[string]string{movingLink: movingFile, directoryLink: existingDirectory} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatalf("💣 fixture link: %v", err)
+		}
+	}
+
+	for _, testCase := range []struct{ name, source, destination, target string }{
+		{"file to directory", movingFile, existingDirectory, filepath.Join(existingDirectory, "notes.txt")},
+		{"file to linked directory", movingFile, directoryLink, filepath.Join(existingDirectory, "notes.txt")},
+		{"file to free path", movingFile, filepath.Join(home, "renamed.txt"), filepath.Join(home, "renamed.txt")},
+		{"file to file", movingFile, otherFile, otherFile},
+		{"directory to directory", movingDirectory, existingDirectory, existingDirectory},
+		{"link to directory", movingLink, existingDirectory, existingDirectory},
+		{"missing source", filepath.Join(home, "absent"), existingDirectory, existingDirectory},
+	} {
+		if target, err := ResolveMove(testCase.source, testCase.destination); err != nil || target != testCase.target {
+			t.Errorf("✗ %s: %q, %v; want %q", testCase.name, target, err, testCase.target)
+		}
+	}
+
+	if children, err := os.ReadDir(existingDirectory); err != nil || len(children) != 0 {
+		t.Errorf("✗ choosing a target changed the directory: %v, %v", children, err)
+	}
+
+	if !t.Failed() {
+		t.Log("✓ a file moved to a directory lands inside it under its own name")
 	}
 }

@@ -4,6 +4,7 @@ package output
 //  1. Configuration layout: A titled display aligns settings and wraps values without loss.
 //  2. Configuration presence: Embedded sources, omitted settings, and empty values remain distinct.
 //  3. Replaced values: A setting that replaced a value from the file shows an error naming that value, in red only on a terminal.
+//  4. Preference display: The list limit and the notification preference show their values, their unset state, and the error for a value they replaced.
 
 import (
 	"bytes"
@@ -41,7 +42,7 @@ func TestConfigurationLayout(t *testing.T) {
 			}
 
 			var buffer bytes.Buffer
-			if err := render(&buffer, false, saferm.Config, saferm.Result{Config: &settings}); err != nil {
+			if err := render(&buffer, false, saferm.Config, &saferm.Result{Config: &settings}); err != nil {
 				t.Errorf("✗ configuration display: %v", err)
 			}
 
@@ -90,7 +91,7 @@ func TestConfigurationPresence(t *testing.T) {
 		{config.Settings{TrashPath: &emptyPath, RetainPeriod: &zeroDays, RequireReview: []string{}}, appstrings.Text("config.empty"), "0", appstrings.Text("config.empty")},
 	} {
 		var buffer bytes.Buffer
-		if err := render(&buffer, false, saferm.Config, saferm.Result{Config: &testCase.settings}); err != nil {
+		if err := render(&buffer, false, saferm.Config, &saferm.Result{Config: &testCase.settings}); err != nil {
 			t.Errorf("✗ configuration display: %v", err)
 		}
 
@@ -126,7 +127,7 @@ func TestConfigurationInvalidValues(t *testing.T) {
 			settings := config.Settings{TrashPath: &trashPath, RetainPeriod: &retentionDays, InvalidTrashPath: testCase.invalidTrash, InvalidRetainPeriod: testCase.invalidRetention}
 
 			var buffer bytes.Buffer
-			if err := render(&buffer, false, saferm.Config, saferm.Result{Config: &settings}); err != nil {
+			if err := render(&buffer, false, saferm.Config, &saferm.Result{Config: &settings}); err != nil {
 				t.Fatalf("✗ configuration display: %v", err)
 			}
 
@@ -205,5 +206,57 @@ func assertConfigurationField(t *testing.T, configurationText, labelKey, configu
 
 	if displayedValue.String() != configuredValue {
 		t.Errorf("✗ configuration %q: displayed %q; configured %q", fieldLabel, displayedValue.String(), configuredValue)
+	}
+}
+
+// TestConfigurationPreferences verifies invariant #4: Preference display.
+// Test class: Expanded.
+// Test layer: Coverage.
+// Test kind: Permanent.
+// What is under test:
+// The display shows a list limit of 5 and of 0 as those numbers, and a
+// notification preference of true and of false as those words, each beside its
+// catalog label. Settings without either preference show the unset marker for
+// both. A list limit and a notification preference that each replaced a value
+// from the file are each followed by the catalog error that names that value.
+func TestConfigurationPreferences(t *testing.T) {
+	fiveActions, noActions, enabled, disabled := 5, 0, true, false
+
+	for _, testCase := range []struct {
+		settings              config.Settings
+		limitText, notifyText string
+	}{
+		{config.Settings{ListLimit: &fiveActions, CLINoNotify: &enabled}, "5", "true"},
+		{config.Settings{ListLimit: &noActions, CLINoNotify: &disabled}, "0", "false"},
+		{config.Settings{}, appstrings.Text("display.unset"), appstrings.Text("display.unset")},
+	} {
+		var buffer bytes.Buffer
+		if err := render(&buffer, false, saferm.Config, &saferm.Result{Config: &testCase.settings}); err != nil {
+			t.Errorf("✗ configuration display: %v", err)
+		}
+
+		assertConfigurationField(t, buffer.String(), "limit", testCase.limitText)
+		assertConfigurationField(t, buffer.String(), "notify", testCase.notifyText)
+	}
+
+	replaced := config.Settings{ListLimit: &fiveActions, CLINoNotify: &disabled, InvalidListLimit: "-4", InvalidCLINoNotify: "sometimes"}
+
+	var buffer bytes.Buffer
+	if err := render(&buffer, false, saferm.Config, &saferm.Result{Config: &replaced}); err != nil {
+		t.Errorf("✗ configuration display: %v", err)
+	}
+
+	displayedWords := strings.Join(strings.Fields(buffer.String()), " ")
+	for _, shownError := range []string{
+		appstrings.Text("config.limit") + " 5 " + invalidValueWords(t, "-4"),
+		appstrings.Text("config.notify") + " false " + invalidValueWords(t, "sometimes"),
+	} {
+		if !strings.Contains(displayedWords, shownError) {
+			t.Errorf("✗ replaced preference lacks its error %q: %q", shownError, buffer.String())
+		}
+	}
+
+	if !t.Failed() {
+		t.Log("✓ preferences show their values and their replaced values")
 	}
 }

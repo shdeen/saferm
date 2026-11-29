@@ -1,13 +1,16 @@
 package main
 
 // Invariants tested:
-//  1. CLI configuration: Setup and reset route to configuration with terminal consent.
+//  1. CLI configuration: Setup and reset route to configuration with terminal consent, and a declined reset does not finish.
 //  2. CLI recovery: Parsed paths and metadata reach recoverable operations and their results.
-//  3. CLI maintenance: Decisions, multiple purge IDs, and orphan cleanup reach their operations.
+//  3. CLI maintenance: Decisions, multiple purge IDs, and orphan cleanup reach their operations, and a request saved pending does not finish.
 //  4. JSON aliases: Both JSON flag spellings select the same result for every operation.
 //  5. CLI move replacement: Both force spellings request recoverable replacement without bypassing review.
-//  6. Flag placement: The CLI parses options before, between, and after positional inputs.
-//  7. Option scope: Operational options are available only on applicable commands.
+//  6. No command: A command line that names no command shows the root help page, whatever the history holds, and an unknown command name fails with that name.
+//  7. List limit: The list command shows the newest actions up to the configured limit or the limit given, counts the matches it leaves out, and returns every action as JSON unless a positive limit is given.
+//  8. Version forms: The version command and both version switches write the same single line without reading settings or opening history. A version switch given with a command is refused before the command runs, except that the command's help option still shows its help page.
+//  9. Flag placement: The CLI parses options before, between, and after positional inputs.
+//  10. Option scope: Operational options are available only on applicable commands.
 
 import (
 	"bytes"
@@ -17,6 +20,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -35,7 +39,8 @@ import (
 // Test kind: Permanent.
 // What is under test:
 // Setup creates defaults; reset reads scripted consent; refusal preserves bytes
-// and affirmation restores defaults. Both text and JSON routes report results.
+// and returns the unfinished-command error, and affirmation restores defaults.
+// Both text and JSON routes report results.
 func TestCLIConfiguration(t *testing.T) {
 	for _, asJSON := range []bool{false, true} {
 		home := cliHome(t)
@@ -46,7 +51,7 @@ func TestCLIConfiguration(t *testing.T) {
 
 		altered := "retain-period = 5\n"
 		writeCLIFile(t, configPath, altered)
-		invokeCLI(t, "n\n", asJSON, "config", "--setup", "--reset")
+		invokeUnfinished(t, "n\n", asJSON, "config", "--setup", "--reset")
 		assertCLIFile(t, configPath, altered)
 		invokeCLI(t, "\n", asJSON, "config", "--setup", "--reset")
 		assertCLIFile(t, configPath, config.DefaultDocument)
@@ -63,9 +68,11 @@ func TestCLIConfiguration(t *testing.T) {
 // Test kind: Permanent.
 // What is under test:
 // Delete records metadata, list filters select it, view preserves its source,
-// restore returns its contents, and move restoration honors overwrite and force.
+// restore returns its contents, and a forced move restoration replaces the
+// occupant recoverably.
 // Every operational result is rendered in the selected text or JSON format,
-// including source paths containing characters that JSON must escape.
+// including source paths containing characters that JSON must escape. The text
+// list is checked for the name of the deleted file.
 func TestCLIRecovery(t *testing.T) {
 	for _, asJSON := range []bool{false, true} {
 		home := configuredCLIHome(t)
@@ -90,7 +97,7 @@ func TestCLIRecovery(t *testing.T) {
 			if err := json.Unmarshal([]byte(listed), &listedActions); err != nil || len(listedActions) != 1 || listedActions[0].ID != action.ID || listedActions[0].Source != source {
 				t.Errorf("✗ list did not preserve the selected action: %s, %v", listed, err)
 			}
-		} else if !strings.Contains(listed, source) {
+		} else if !strings.Contains(listed, filepath.Base(source)) {
 			t.Error("✗ list omitted selected action")
 		}
 
@@ -119,7 +126,7 @@ func TestCLIRecovery(t *testing.T) {
 
 		assertCLIFile(t, destination, "payload")
 		writeCLIFile(t, source, "occupant")
-		restoreOutput := invokeCLI(t, "", asJSON, "restore", strconv.FormatInt(action.ID, 10), "--overwrite", "--force")
+		restoreOutput := invokeCLI(t, "", asJSON, "restore", strconv.FormatInt(action.ID, 10), "--force")
 
 		occupyingDelete := latestCLIAction(t)
 		if occupyingDelete.ID == action.ID || occupyingDelete.Type != saferm.Delete || occupyingDelete.Status != store.Completed {
@@ -147,14 +154,15 @@ func TestCLIRecovery(t *testing.T) {
 // Test class: Core.
 // Test kind: Permanent.
 // What is under test:
-// Dispose approves a pending action, purge receives multiple IDs, and cleanup
-// removes eligible and orphaned records without deleting restored source files.
+// A protected delete is saved pending and returns the unfinished-command
+// error. Dispose approves it, purge receives multiple IDs, and cleanup removes
+// eligible and orphaned records without deleting restored source files.
 func TestCLIMaintenance(t *testing.T) {
 	for _, asJSON := range []bool{false, true} {
 		home := configuredCLIHome(t)
 		protected := filepath.Join(home, "protected")
 		writeCLIFile(t, protected, "reviewed")
-		invokeCLI(t, "", asJSON, "delete", protected, "review")
+		invokeUnfinished(t, "", asJSON, "delete", protected, "review")
 
 		action := latestCLIAction(t)
 		if action.Status != store.Pending {
@@ -259,15 +267,16 @@ func TestJSONAliases(t *testing.T) {
 	}
 }
 
-// TestCLIMoveOverwrite verifies invariant #5: CLI move replacement.
+// TestCLIMoveReplacement verifies invariant #5: CLI move replacement.
 // Test class: Core.
 // Test kind: Permanent.
 // What is under test:
-// --force and -f work with move's --overwrite and metadata flags on either side
-// of positional inputs. They skip replacement consent but leave both actions
-// pending when the occupying destination requires review. Approving its delete
-// completes the move and preserves the occupant in trash.
-func TestCLIMoveOverwrite(t *testing.T) {
+// --force and -f work with move's metadata flags on either side of positional
+// inputs. They skip the replacement question but leave both actions pending
+// when the occupying destination requires review, which the command reports
+// as unfinished. Approving its delete completes the move and preserves the
+// occupant in trash.
+func TestCLIMoveReplacement(t *testing.T) {
 	for _, forceFlag := range []string{"--force", "-f"} {
 		t.Run(forceFlag, func(t *testing.T) {
 			home := configuredCLIHome(t)
@@ -275,12 +284,12 @@ func TestCLIMoveOverwrite(t *testing.T) {
 			writeCLIFile(t, source, "moving contents")
 			writeCLIFile(t, destination, "occupying contents")
 
-			arguments := []string{"move", "--overwrite", forceFlag, source, destination, "replace", "--requester", "Agent"}
+			arguments := []string{"move", forceFlag, source, destination, "replace", "--requester", "Agent"}
 			if forceFlag == "-f" {
-				arguments = []string{"move", source, "--requester", "Agent", destination, "replace", "--overwrite", forceFlag}
+				arguments = []string{"move", source, "--requester", "Agent", destination, "replace", forceFlag}
 			}
 
-			output := invokeCLI(t, "", true, arguments...)
+			output := invokeUnfinished(t, "", true, arguments...)
 
 			var pair saferm.Result
 			if err := json.Unmarshal([]byte(output), &pair); err != nil || len(pair.Actions) != 2 {
@@ -327,7 +336,239 @@ func TestCLIMoveOverwrite(t *testing.T) {
 	}
 }
 
-// TestFlagPlacement verifies invariant #6: Flag placement.
+// TestNoCommand verifies invariant #6: No command.
+// Test class: Core.
+// Test kind: Permanent.
+// What is under test:
+// With an empty history and again with a recorded delete and move, the command
+// line with no command writes exactly the page that the help command writes,
+// and both return no error. An unknown command name, alone and as a help
+// topic, returns the unknown-command error, writes the quoted name with the
+// catalog cause to the error stream, and writes nothing to the output.
+func TestNoCommand(t *testing.T) {
+	home := configuredCLIHome(t)
+
+	for range 2 {
+		if shownPage, helpPage := invokeCLI(t, "", false), invokeCLI(t, "", false, "help"); shownPage != helpPage {
+			t.Errorf("✗ no command and help differ: %q, %q", shownPage, helpPage)
+		}
+
+		source := filepath.Join(home, "listed source")
+		writeCLIFile(t, source, "payload")
+		invokeCLI(t, "", false, "move", source, filepath.Join(home, "listed destination"), "relocate")
+		invokeCLI(t, "", false, "delete", filepath.Join(home, "listed destination"), "remove")
+	}
+
+	for _, arguments := range [][]string{{"saferm", "show"}, {"saferm", "help", "show"}} {
+		command := newCommand()
+
+		var standardOutput, diagnostics bytes.Buffer
+
+		command.Writer, command.ErrWriter = &standardOutput, &diagnostics
+		if err := execute(t.Context(), command, arguments); !errors.Is(err, errs.ErrCommandUnknown) {
+			t.Errorf("✗ unknown command %v: %v", arguments, err)
+		}
+
+		if unknownText := strconv.Quote("show") + ": " + appstrings.Text("error.commandUnknown") + "\n"; standardOutput.Len() != 0 || diagnostics.String() != unknownText {
+			t.Errorf("✗ unknown command output for %v: %q, %q", arguments, standardOutput.String(), diagnostics.String())
+		}
+	}
+
+	if !t.Failed() {
+		t.Log("✓ no command shows the help page, and an unknown command is named")
+	}
+}
+
+// TestListLimit verifies invariant #7: List limit.
+// Test class: Core.
+// Test kind: Permanent.
+// What is under test:
+// History holds three deletes and the configured list limit is one. The text
+// list shows only the newest delete and the catalog count of 1 of 3; with a
+// limit of 2 it shows the two newest and the count of 2 of 3; with a limit of
+// 3 or of 0 it shows all three and no count. A shown action is recognized by
+// the name of its file. The limit flag works before and after the JSON flag. As JSON, the list is an array of all three, oldest
+// first, with no limit and with a limit of 0, and an array of the two newest,
+// newest first, with a limit of 2. A limit with leading zeroes is read as a
+// decimal number. A limit that is a word, negative, a fraction, written with
+// a hexadecimal prefix, too large for a number, empty, or missing returns the
+// invalid-input error, writes a diagnostic, and writes no result. The
+// diagnostic is JSON when the JSON flag was read: before a limit that the
+// command line cannot hold as a whole number, and before or after a negative
+// limit. It is text without the JSON flag and when the flag follows a limit
+// that is no whole number.
+func TestListLimit(t *testing.T) {
+	home := configuredCLIHome(t)
+	configPath := filepath.Join(home, config.Directory, config.Filename)
+	writeCLIFile(t, configPath, fmt.Sprintf("trash-path = %q\nlist-limit = 1\n", filepath.ToSlash(filepath.Join(home, "trash"))))
+
+	names := []string{"oldest", "middle", "newest"}
+	sources, actionIDs := make([]string, 0, len(names)), make([]int64, 0, len(names))
+
+	for _, name := range names {
+		source := filepath.Join(home, name+" file")
+		writeCLIFile(t, source, "payload")
+		invokeCLI(t, "", true, "delete", source, "remove")
+
+		sources, actionIDs = append(sources, source), append(actionIDs, latestCLIAction(t).ID)
+	}
+
+	for _, textCase := range []struct {
+		arguments  []string
+		shownCount int
+	}{
+		{[]string{"list"}, 1},
+		{[]string{"list", "--limit", "2"}, 2},
+		{[]string{"list", "--limit", "002"}, 2},
+		{[]string{"list", "--limit=3"}, 3},
+		{[]string{"list", "--limit", "0", "--type", "delete"}, 3},
+	} {
+		listText := invokeCLI(t, "", false, textCase.arguments...)
+
+		for sourceIndex, source := range sources {
+			if isShown := sourceIndex >= len(sources)-textCase.shownCount; strings.Contains(listText, filepath.Base(source)) != isShown {
+				t.Errorf("✗ %v shows %q: %t", textCase.arguments, source, !isShown)
+			}
+		}
+
+		if countText := fmt.Sprintf(appstrings.Text("list.omitted"), textCase.shownCount, len(sources)); strings.Contains(listText, countText) != (textCase.shownCount < len(sources)) {
+			t.Errorf("✗ %v count of omitted actions: %q", textCase.arguments, listText)
+		}
+	}
+
+	for _, jsonCase := range []struct {
+		arguments []string
+		listedIDs []int64
+	}{
+		{[]string{"list"}, actionIDs},
+		{[]string{"list", "--limit", "0"}, actionIDs},
+		{[]string{"list", "--limit", "2"}, []int64{actionIDs[2], actionIDs[1]}},
+		{[]string{"list", "--json", "--limit", "2"}, []int64{actionIDs[2], actionIDs[1]}},
+	} {
+		var listedActions []store.Action
+		if err := json.Unmarshal([]byte(invokeCLI(t, "", true, jsonCase.arguments...)), &listedActions); err != nil {
+			t.Errorf("✗ %v JSON: %v", jsonCase.arguments, err)
+		}
+
+		listedIDs := make([]int64, 0, len(listedActions))
+		for _, action := range listedActions {
+			listedIDs = append(listedIDs, action.ID)
+		}
+
+		if !slices.Equal(listedIDs, jsonCase.listedIDs) {
+			t.Errorf("✗ %v listed IDs: got %v, want %v", jsonCase.arguments, listedIDs, jsonCase.listedIDs)
+		}
+	}
+
+	for _, invalidCase := range []struct {
+		arguments []string
+		isJSON    bool
+	}{
+		{[]string{"saferm", "list", "--limit", "many"}, false},
+		{[]string{"saferm", "list", "--limit", "-1"}, false},
+		{[]string{"saferm", "list", "--limit=-1"}, false},
+		{[]string{"saferm", "list", "--limit", "1.5"}, false},
+		{[]string{"saferm", "list", "--limit", "0x10"}, false},
+		{[]string{"saferm", "list", "--limit", "99999999999999999999"}, false},
+		{[]string{"saferm", "list", "--limit", ""}, false},
+		{[]string{"saferm", "list", "--limit"}, false},
+		{[]string{"saferm", "list", "--json", "--limit", "many"}, true},
+		{[]string{"saferm", "list", "--limit", "many", "--json"}, false},
+		{[]string{"saferm", "list", "--json", "--limit", "-1"}, true},
+		{[]string{"saferm", "list", "--limit", "-1", "-j"}, true},
+	} {
+		command := newCommand()
+
+		var standardOutput, diagnostics bytes.Buffer
+
+		command.Writer, command.ErrWriter = &standardOutput, &diagnostics
+		if err := execute(t.Context(), command, invalidCase.arguments); !errors.Is(err, errs.ErrInputInvalid) || standardOutput.Len() != 0 || diagnostics.Len() == 0 {
+			t.Errorf("✗ limit of %v: %v, %q, %q", invalidCase.arguments, err, standardOutput.String(), diagnostics.String())
+		}
+
+		if json.Valid(diagnostics.Bytes()) != invalidCase.isJSON {
+			t.Errorf("✗ diagnostic format of %v: %q", invalidCase.arguments, diagnostics.String())
+		}
+	}
+
+	if !t.Failed() {
+		t.Log("✓ the list limit selects the newest actions and counts the rest")
+	}
+}
+
+// TestVersionForms verifies invariant #8: Version forms.
+// Test class: Core.
+// Test kind: Permanent.
+// What is under test:
+// With a configuration file that cannot be decoded, the version command, the
+// --version switch, and the -v switch each return no error, write nothing to
+// the error stream, and write the same single line that ends in a newline.
+// The version command with the JSON flag writes a JSON object that holds the
+// text of that line. Either version switch followed by the configuration
+// setup command returns the invalid-input error, writes a diagnostic and no
+// result, and leaves the configuration file as it was. Either switch followed
+// by that command's help option writes the command's help page. Afterwards the SafeRM
+// directory holds only the configuration file, with its bytes unchanged.
+func TestVersionForms(t *testing.T) {
+	home := cliHome(t)
+	configPath := filepath.Join(home, config.Directory, config.Filename)
+
+	if err := os.Mkdir(filepath.Dir(configPath), 0o700); err != nil {
+		t.Fatalf("💣 fixture directory: %v", err)
+	}
+
+	writeCLIFile(t, configPath, "invalid = [")
+
+	versionLine := invokeCLI(t, "", false, "version")
+	if strings.Count(versionLine, "\n") != 1 || !strings.HasSuffix(versionLine, "\n") || strings.TrimSpace(versionLine) == "" {
+		t.Errorf("✗ version line: %q", versionLine)
+	}
+
+	for _, versionSwitch := range []string{"--version", "-v"} {
+		if switchLine := invokeCLI(t, "", false, versionSwitch); switchLine != versionLine {
+			t.Errorf("✗ %s differs from the version command: %q, %q", versionSwitch, switchLine, versionLine)
+		}
+	}
+
+	var versionJSON struct {
+		Version string `json:"version"`
+	}
+
+	if err := json.Unmarshal([]byte(invokeCLI(t, "", true, "version")), &versionJSON); err != nil || versionJSON.Version+"\n" != versionLine {
+		t.Errorf("✗ version JSON: %+v, %v", versionJSON, err)
+	}
+
+	for _, versionSwitch := range []string{"--version", "-v"} {
+		command := newCommand()
+
+		var standardOutput, diagnostics bytes.Buffer
+
+		command.Writer, command.ErrWriter = &standardOutput, &diagnostics
+		if err := execute(t.Context(), command, []string{"saferm", versionSwitch, "config", "--setup", "--reset"}); !errors.Is(err, errs.ErrInputInvalid) || standardOutput.Len() != 0 || diagnostics.Len() == 0 {
+			t.Errorf("✗ %s with a command: %v, %q, %q", versionSwitch, err, standardOutput.String(), diagnostics.String())
+		}
+	}
+
+	configHelp := invokeCLI(t, "", false, "help", "config")
+
+	for _, versionSwitch := range []string{"--version", "-v"} {
+		if shownHelp := invokeCLI(t, "", false, versionSwitch, "config", "--help"); shownHelp != configHelp || configHelp == "" {
+			t.Errorf("✗ %s with a command's help option: %q", versionSwitch, shownHelp)
+		}
+	}
+
+	assertCLIFile(t, configPath, "invalid = [")
+
+	if directoryEntries, err := os.ReadDir(filepath.Dir(configPath)); err != nil || len(directoryEntries) != 1 {
+		t.Errorf("✗ version created files: %v, %v", directoryEntries, err)
+	}
+
+	if !t.Failed() {
+		t.Log("✓ the three version forms agree and touch neither settings nor history")
+	}
+}
+
+// TestFlagPlacement verifies invariant #9: Flag placement.
 // Test class: Expanded.
 // Test layer: Coverage.
 // Test kind: Permanent.
@@ -365,22 +606,26 @@ func TestFlagPlacement(t *testing.T) {
 	}
 }
 
-// TestOptionScope verifies invariant #7: Option scope.
+// TestOptionScope verifies invariant #10: Option scope.
 // Test class: Expanded.
 // Test layer: Coverage.
 // Test kind: Permanent.
 // What is under test:
 // Root and help reject both JSON flag spellings, including JSON before an
-// operational command name. Commands also reject other inapplicable options.
+// operational command name, and the root rejects the list limit. Commands
+// also reject other inapplicable options.
 func TestOptionScope(t *testing.T) {
 	cliHome(t)
 
 	for _, arguments := range [][]string{
-		{"saferm", "--overwrite"},
 		{"saferm", "--force", "move"},
 		{"saferm", "-f", "move"},
-		{"saferm", "help", "move", "--overwrite"},
-		{"saferm", "delete", "--overwrite"},
+		{"saferm", "--limit", "3"},
+		{"saferm", "list", "--version"},
+		{"saferm", "list", "-v"},
+		{"saferm", "delete", "--limit", "3"},
+		{"saferm", "help", "move", "--force"},
+		{"saferm", "delete", "--force"},
 		{"saferm", "dispose", "--force"},
 		{"saferm", "view", "-f"},
 		{"saferm", "list", "--force"},
@@ -477,6 +722,39 @@ func invokeCLI(t *testing.T, input string, asJSON bool, arguments ...string) str
 
 	if output.Len() == 0 {
 		t.Errorf("✗ empty output for %v", arguments)
+	}
+
+	return output.String()
+}
+
+// Test class: Core: Helper.
+func invokeUnfinished(t *testing.T, input string, asJSON bool, arguments ...string) string {
+	t.Helper()
+
+	command := newCommand()
+
+	var output, diagnostics bytes.Buffer
+
+	command.Reader = strings.NewReader(input)
+	command.Writer = &output
+	command.ErrWriter = &diagnostics
+
+	commandLine := append([]string{"saferm"}, arguments...)
+
+	if asJSON {
+		commandLine = append(commandLine, "--json")
+	}
+
+	if err := execute(t.Context(), command, commandLine); !errors.Is(err, errs.ErrCommandUnfinished) {
+		t.Errorf("✗ CLI %v did not report an unfinished command: %v; %s", arguments, err, diagnostics.String())
+	}
+
+	if strings.Contains(diagnostics.String(), errs.ErrCommandUnfinished.Error()) {
+		t.Errorf("✗ CLI %v wrote a second diagnostic: %s", arguments, diagnostics.String())
+	}
+
+	if output.Len() == 0 || (asJSON && !json.Valid(output.Bytes())) {
+		t.Errorf("✗ CLI %v result: %s", arguments, output.String())
 	}
 
 	return output.String()

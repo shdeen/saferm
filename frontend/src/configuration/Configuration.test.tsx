@@ -10,6 +10,7 @@ import {
   chooseDirectory,
   openConfiguration,
 } from '../bridge/operations';
+import { Outcome } from '../../bindings/github.com/shdeen/saferm/cmd/saferm-app/models';
 import { appstrings, formatText } from '../shared/text';
 
 vi.mock('../bridge/operations', function mockSettingsBridge() {
@@ -26,15 +27,23 @@ vi.mock('../bridge/operations', function mockSettingsBridge() {
 const storedSettings = {
   trashPath: '/trash',
   retainPeriod: 30,
+  listLimit: 20,
+  cliNoNotify: false,
   requireReview: ['~/.*'],
   path: '/config.toml',
   external: true,
 };
 const perform = vi.fn();
+const onFailure = vi.fn();
 
 beforeEach(function prepareSettings() {
   vi.useFakeTimers();
-  vi.mocked(runOperation).mockResolvedValue({ result: { config: storedSettings }, error: '' });
+  onFailure.mockReset();
+  vi.mocked(runOperation).mockResolvedValue({
+    result: { config: storedSettings },
+    error: '',
+    outcome: Outcome.Completed,
+  });
   vi.mocked(directoryExists).mockImplementation(async function existingDirectory(path) {
     return path !== '/missing';
   });
@@ -57,7 +66,7 @@ async function renderSettings() {
   await act(async function mountSettings() {
     render(
       <MantineProvider env="test">
-        <Configuration revision={0} busy={false} perform={perform} />
+        <Configuration revision={0} busy={false} perform={perform} onFailure={onFailure} />
       </MantineProvider>,
     );
   });
@@ -82,9 +91,9 @@ describe('Settings editing', function settingsTests() {
     expect(updateSettings).toHaveBeenLastCalledWith({ retainPeriod: 42 });
     fireEvent.change(retentionField, { target: { value: '4.2' } });
     await advanceTime(250);
-    expect(screen.queryByText('not a valid number')).not.toBeInTheDocument();
+    expect(screen.queryByText(appstrings.invalidNumber)).not.toBeInTheDocument();
     fireEvent.blur(retentionField);
-    expect(screen.getByText('not a valid number')).toBeVisible();
+    expect(screen.getByText(appstrings.invalidNumber)).toBeVisible();
     expect(updateSettings).toHaveBeenCalledTimes(1);
   });
 
@@ -92,6 +101,7 @@ describe('Settings editing', function settingsTests() {
     vi.mocked(runOperation).mockResolvedValue({
       result: { config: { ...storedSettings, invalidRetainPeriod: '-5' } },
       error: '',
+      outcome: Outcome.Completed,
     });
     await renderSettings();
     const errorStart = appstrings.invalidConfigValue.split('{value}')[0];
@@ -107,6 +117,7 @@ describe('Settings editing', function settingsTests() {
     vi.mocked(runOperation).mockResolvedValue({
       result: { config: { ...storedSettings, invalidTrashPath: '/blocked' } },
       error: '',
+      outcome: Outcome.Completed,
     });
     cleanup();
     await renderSettings();
@@ -153,6 +164,7 @@ describe('Settings editing', function settingsTests() {
     vi.mocked(runOperation).mockResolvedValue({
       result: { config: { ...storedSettings, trashPath: '/missing' } },
       error: '',
+      outcome: Outcome.Completed,
     });
     await renderSettings();
     expect(screen.getByText('directory does not exist')).toBeVisible();
@@ -222,6 +234,7 @@ describe('Settings editing', function settingsTests() {
     vi.mocked(runOperation).mockResolvedValue({
       result: { config: { ...storedSettings, requireReview: ['~/.*', '[abc'] } },
       error: serviceError,
+      outcome: Outcome.Completed,
     });
     await renderSettings();
     expect(screen.getByText(appstrings.invalidRule)).toBeVisible();
@@ -314,6 +327,7 @@ describe('Settings editing', function settingsTests() {
       vi.mocked(runOperation).mockResolvedValue({
         result: { config: { ...storedSettings, requireReview: ['annual', 'monthly'] } },
         error: '',
+        outcome: Outcome.Completed,
       });
       await renderSettings();
       let settleWrite!: () => void;
@@ -364,6 +378,97 @@ describe('Settings editing', function settingsTests() {
       if (checkedAsMalformed) expect(updateSettings).not.toHaveBeenCalled();
       else expect(updateSettings).toHaveBeenCalledWith({ requireReview: ['notes'] });
     }
+  });
+
+  // Kind: permanent. The two command-line settings show the values in effect.
+  it('shows the list limit and the command-line notification setting in effect', async function commandLineSettings() {
+    await renderSettings();
+    expect(screen.getByLabelText(appstrings.listLimit)).toHaveValue('20');
+    expect(screen.getByRole('checkbox', { name: appstrings.cliNoNotify })).not.toBeChecked();
+  });
+
+  // Kind: permanent. A list limit is saved alone, zero included; other text is not saved and is marked after blur.
+  it('saves a whole-number list limit, including zero, and marks other text after blur', async function listLimitEditing() {
+    await renderSettings();
+    const limitField = screen.getByLabelText(appstrings.listLimit);
+    fireEvent.change(limitField, { target: { value: '0' } });
+    await advanceTime(250);
+    expect(updateSettings).toHaveBeenLastCalledWith({ listLimit: 0 });
+    fireEvent.change(limitField, { target: { value: '-1' } });
+    await advanceTime(250);
+    expect(updateSettings).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(appstrings.invalidNumber)).not.toBeInTheDocument();
+    fireEvent.blur(limitField);
+    expect(screen.getByText(appstrings.invalidNumber)).toBeVisible();
+    fireEvent.change(limitField, { target: { value: '7' } });
+    await advanceTime(250);
+    expect(updateSettings).toHaveBeenLastCalledWith({ listLimit: 7 });
+  });
+
+  // Kind: permanent. The notification setting is saved alone when it is switched on and when it is switched off.
+  it('saves the command-line notification setting on and off', async function notificationSetting() {
+    await renderSettings();
+    const notificationSetting = screen.getByRole('checkbox', { name: appstrings.cliNoNotify });
+    fireEvent.click(notificationSetting);
+    await advanceTime(250);
+    expect(updateSettings).toHaveBeenLastCalledWith({ cliNoNotify: true });
+    fireEvent.click(notificationSetting);
+    await advanceTime(250);
+    expect(updateSettings).toHaveBeenLastCalledWith({ cliNoNotify: false });
+    expect(updateSettings).toHaveBeenCalledTimes(2);
+  });
+
+  // Kind: permanent. Quick changes to both settings are saved, also when the page closes first, and a later edit elsewhere leaves them out.
+  it('saves quick changes to both command-line settings and keeps them out of later saves', async function quickCommandLineChanges() {
+    for (const leavesPage of [false, true]) {
+      vi.mocked(updateSettings).mockClear();
+      await renderSettings();
+      fireEvent.change(screen.getByLabelText(appstrings.listLimit), { target: { value: '5' } });
+      await advanceTime(100);
+      fireEvent.click(screen.getByRole('checkbox', { name: appstrings.cliNoNotify }));
+      if (leavesPage) {
+        cleanup();
+        await advanceTime(0);
+      } else {
+        await advanceTime(250);
+      }
+      expect(updateSettings).toHaveBeenCalledTimes(1);
+      expect(updateSettings).toHaveBeenLastCalledWith({ listLimit: 5, cliNoNotify: true });
+      if (!leavesPage) {
+        fireEvent.change(screen.getByLabelText(appstrings.retention), { target: { value: '42' } });
+        await advanceTime(250);
+        expect(updateSettings).toHaveBeenLastCalledWith({ retainPeriod: 42 });
+        expect(screen.getByLabelText(appstrings.listLimit)).toHaveValue('5');
+        expect(screen.getByRole('checkbox', { name: appstrings.cliNoNotify })).toBeChecked();
+      }
+      cleanup();
+    }
+  });
+
+  // Kind: permanent. A file value that could not be applied for either setting is named until a save replaces it.
+  it('names an unusable list limit and notification setting from the file until a save', async function unusableCommandLineValues() {
+    vi.mocked(runOperation).mockResolvedValue({
+      result: {
+        config: { ...storedSettings, invalidListLimit: '-3', invalidCliNoNotify: 'maybe' },
+      },
+      error: '',
+      outcome: Outcome.Completed,
+    });
+    await renderSettings();
+    expect(
+      screen.getByText(formatText(appstrings.invalidConfigValue, { value: '-3' })),
+    ).toBeVisible();
+    expect(
+      screen.getByText(formatText(appstrings.invalidConfigValue, { value: 'maybe' })),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole('checkbox', { name: appstrings.cliNoNotify }));
+    await advanceTime(250);
+    expect(
+      screen.queryByText(formatText(appstrings.invalidConfigValue, { value: '-3' })),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(formatText(appstrings.invalidConfigValue, { value: 'maybe' })),
+    ).not.toBeInTheDocument();
   });
 
   it('does not save an earlier valid number after the field becomes invalid', async function cancelSupersededNumber() {
@@ -418,7 +523,7 @@ describe('Settings editing', function settingsTests() {
   it('displays reloaded settings after reset', async function displayResetValues() {
     const mountedSettings = render(
       <MantineProvider env="test">
-        <Configuration revision={0} busy={false} perform={perform} />
+        <Configuration revision={0} busy={false} perform={perform} onFailure={onFailure} />
       </MantineProvider>,
     );
     await advanceTime(0);
@@ -434,15 +539,44 @@ describe('Settings editing', function settingsTests() {
         },
       },
       error: '',
+      outcome: Outcome.Completed,
     });
     mountedSettings.rerender(
       <MantineProvider env="test">
-        <Configuration revision={1} busy={false} perform={perform} />
+        <Configuration revision={1} busy={false} perform={perform} onFailure={onFailure} />
       </MantineProvider>,
     );
     await advanceTime(0);
     expect(screen.getByLabelText(appstrings.retention)).toHaveValue('7');
     expect(screen.getByLabelText(appstrings.configuredTrashPath)).toHaveValue('/reset');
     expect(screen.getByLabelText(`${appstrings.reviewRule} 1`)).toHaveValue('reset rule');
+  });
+
+  // Kind: permanent. A failure of the service is reported to the app and not shown inside Settings.
+  it('reports a settings load, save, and file opening that fail', async function reportedFailures() {
+    vi.mocked(updateSettings).mockRejectedValue(
+      new Error('the configuration could not be written'),
+    );
+    vi.mocked(openConfiguration).mockRejectedValue(new Error('the file could not be opened'));
+    await renderSettings();
+    expect(onFailure).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('checkbox', { name: appstrings.cliNoNotify }));
+    await advanceTime(250);
+    expect(onFailure).toHaveBeenCalledWith(
+      expect.stringMatching(/the configuration could not be written/),
+    );
+    fireEvent.click(screen.getByRole('button', { name: appstrings.openConfig }));
+    await advanceTime(0);
+    expect(onFailure).toHaveBeenCalledWith(expect.stringMatching(/the file could not be opened/));
+    expect(screen.queryByText(/could not be/)).not.toBeInTheDocument();
+    cleanup();
+    onFailure.mockReset();
+    vi.mocked(runOperation).mockResolvedValue({
+      result: {},
+      error: 'the configuration could not be read',
+      outcome: Outcome.Failed,
+    });
+    await renderSettings();
+    expect(onFailure).toHaveBeenCalledWith('the configuration could not be read');
   });
 });

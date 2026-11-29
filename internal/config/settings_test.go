@@ -2,6 +2,7 @@ package config
 
 // Invariants tested:
 //  1. Required settings: The trash path and the retention period are the ones the configuration file sets, or the embedded ones when the file is absent, omits them, or sets the trash path blank; omitted review rules stay unset.
+//  2. Command-line preferences: The list limit and the notification preference are the ones the configuration file sets, or the embedded ones when the file is absent or omits them, and reading never rewrites the file.
 
 import (
 	"os"
@@ -75,6 +76,73 @@ func TestLoadRequiredSettings(t *testing.T) {
 
 	if !t.Failed() {
 		t.Log("✓ required settings always have a value")
+	}
+}
+
+// TestLoadPreferences verifies invariant #2: Command-line preferences.
+// Test class: Expanded.
+// Test layer: Coverage.
+// Test kind: Permanent.
+// What is under test:
+// With no configuration file, and with a file that holds only the trash path,
+// the retention period, and the review rules, the loaded list limit and
+// notification preference equal the embedded ones. A file that sets either
+// one keeps its own value, including a limit of zero and a preference of
+// false. No value is reported as invalid, and the bytes of the file are the
+// same after loading.
+func TestLoadPreferences(t *testing.T) {
+	embedded, err := Decode(DefaultDocument)
+	if err != nil || embedded.ListLimit == nil || embedded.CLINoNotify == nil {
+		t.Fatalf("💣 embedded preferences: %v, %+v", err, embedded)
+	}
+
+	configuredLimit := *embedded.ListLimit + 5
+
+	for _, testCase := range []struct {
+		name      string
+		document  *string
+		listLimit int
+		noNotify  bool
+	}{
+		{"no file", nil, *embedded.ListLimit, *embedded.CLINoNotify},
+		{"earlier file", new("trash-path = '~/.saferm/trash'\nretain-period = 30\nrequire-review = []\n"), *embedded.ListLimit, *embedded.CLINoNotify},
+		{"configured", new("list-limit = " + strconv.Itoa(configuredLimit) + "\ncli-no-notify = " + strconv.FormatBool(!*embedded.CLINoNotify) + "\n"), configuredLimit, !*embedded.CLINoNotify},
+		{"zero and false", new("list-limit = 0\ncli-no-notify = false\n"), 0, false},
+		{"limit only", new("list-limit = " + strconv.Itoa(configuredLimit) + "\n"), configuredLimit, *embedded.CLINoNotify},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			home := t.TempDir()
+			if testCase.document != nil {
+				writeSettings(t, home, *testCase.document)
+			}
+
+			settings, err := Load(home)
+			if err != nil {
+				t.Errorf("✗ load: %v", err)
+			}
+
+			if settings.ListLimit == nil || *settings.ListLimit != testCase.listLimit {
+				t.Errorf("✗ loaded list limit: got %v, want %d", settings.ListLimit, testCase.listLimit)
+			}
+
+			if settings.CLINoNotify == nil || *settings.CLINoNotify != testCase.noNotify {
+				t.Errorf("✗ loaded notification preference: got %v, want %t", settings.CLINoNotify, testCase.noNotify)
+			}
+
+			if settings.InvalidListLimit != "" || settings.InvalidCLINoNotify != "" {
+				t.Errorf("✗ applicable values reported as invalid: %q, %q", settings.InvalidListLimit, settings.InvalidCLINoNotify)
+			}
+
+			if testCase.document != nil {
+				if document, err := os.ReadFile(filepath.Join(home, Directory, Filename)); err != nil || string(document) != *testCase.document {
+					t.Errorf("✗ loading rewrote the file: %q, %v", document, err)
+				}
+			}
+		})
+	}
+
+	if !t.Failed() {
+		t.Log("✓ command-line preferences always have a value")
 	}
 }
 

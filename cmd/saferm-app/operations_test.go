@@ -6,18 +6,27 @@ package main
 //  3. Confirmation: Replacements wait for explicit consent and preserve their prompt and path.
 //  4. Restore partial results: The adapter returns occupying deletes alongside review or history errors.
 //  5. Linked responses: The adapter preserves both actions, complete consent metadata, and partial failures.
+//  6. Request outcomes: A response names what became of its request, and an error beside a pending action or a question makes the outcome a failure.
+//  7. Desktop requests: A delete or move made through the service is recorded with the requester GUI and no description, and nothing a request carries lets it replace an item without a question.
+//  8. Consent round trip: The item of a question, carried through JSON and back with the confirmed request, lets that request replace exactly that unchanged item.
+//  9. Foreground restore: The pending delete that a restore saves for a protected item at the original path is not pushed to the notifier, and the pending action of any other request is.
 
 import (
+	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shdeen/saferm/internal/config"
 	"github.com/shdeen/saferm/internal/errs"
+	"github.com/shdeen/saferm/internal/filesystem"
+	"github.com/shdeen/saferm/internal/notify"
 	"github.com/shdeen/saferm/internal/saferm"
 	"github.com/shdeen/saferm/internal/store"
 )
@@ -45,7 +54,7 @@ func TestSharedOperations(t *testing.T) {
 	}
 
 	action := response.Result.Actions[0]
-	if action.Status != store.Pending || action.Requester != "human" {
+	if action.Status != store.Pending || action.Requester != "GUI" {
 		t.Errorf("✗ pending request metadata: %+v", action)
 	}
 
@@ -190,7 +199,7 @@ func TestRestorePartialResults(t *testing.T) {
 				rejectRestoreRecording(t, home)
 			}
 
-			request := saferm.Request{Command: saferm.Restore, ID: strconv.FormatInt(original.ID, 10), Overwrite: true}
+			request := saferm.Request{Command: saferm.Restore, ID: strconv.FormatInt(original.ID, 10)}
 
 			response := service.Run(t.Context(), &request)
 			if response.Result.Confirmation == nil || response.Result.Confirmation.Path != original.Source || !strings.Contains(response.Error, errs.ErrConfirmation.Error()) {
@@ -198,6 +207,9 @@ func TestRestorePartialResults(t *testing.T) {
 			}
 
 			request.Confirmed = true
+			if response.Result.Confirmation != nil {
+				request.ConfirmedOccupant = response.Result.Confirmation.Occupant
+			}
 
 			response = service.Run(t.Context(), &request)
 			if response.Error == "" || len(response.Result.Actions) == 0 || response.Result.Actions[0].ID == original.ID {
@@ -269,7 +281,16 @@ func TestLinkedResponses(t *testing.T) {
 
 			service := OperationService{}
 
-			response := service.Run(t.Context(), &saferm.Request{Command: saferm.Move, Source: source, Destination: destination, Reason: "replace", Overwrite: true, Force: true})
+			replacement := saferm.Request{Command: saferm.Move, Source: source, Destination: destination, Reason: "replace"}
+
+			response := service.Run(t.Context(), &replacement)
+			if response.Result.Confirmation == nil {
+				t.Fatalf("💣 no replacement question: %+v", response)
+			}
+
+			replacement.Confirmed, replacement.ConfirmedOccupant = true, response.Result.Confirmation.Occupant
+
+			response = service.Run(t.Context(), &replacement)
 			if response.Error != "" || len(response.Result.Actions) != 2 {
 				t.Fatalf("💣 create reviewed pair: %+v", response)
 			}
@@ -355,6 +376,321 @@ func TestLinkedResponses(t *testing.T) {
 	}
 }
 
+// TestRequestOutcomes verifies invariant #6: Request outcomes.
+// Test class: Expanded.
+// Test layer: Coverage.
+// Test kind: Permanent.
+// What is under test:
+// A delete that is carried out and a view of a pending action are completed. A
+// delete of a protected item is pending and has no error text. A restore onto
+// an occupied path is a confirmation that holds the occupant. A confirmed
+// restore whose occupant is protected is pending, with the error text and the
+// pending delete. The same restore while a review rule is malformed, a delete
+// while a rule is malformed, and a restore of an ID that history does not hold
+// are failures, and the first two keep their saved action. A request whose
+// context is canceled is canceled.
+func TestRequestOutcomes(t *testing.T) {
+	home := prepareHome(t)
+	writeReviewRules(t, home)
+
+	service := OperationService{}
+	originalPath := writeServiceFile(t, filepath.Join(home, "original"), "original contents")
+	protectedPath := writeServiceFile(t, filepath.Join(home, "protected"), "protected contents")
+
+	deleteResponse := service.Run(t.Context(), &saferm.Request{Command: saferm.Delete, Source: originalPath, Reason: "remove"})
+	if deleteResponse.Outcome != Completed || deleteResponse.Error != "" || len(deleteResponse.Result.Actions) != 1 {
+		t.Fatalf("💣 no completed delete to restore: %+v", deleteResponse)
+	}
+
+	originalID := strconv.FormatInt(deleteResponse.Result.Actions[0].ID, 10)
+
+	writeServiceFile(t, originalPath, "occupying contents")
+	writeReviewRules(t, home, protectedPath)
+
+	pendingResponse := service.Run(t.Context(), &saferm.Request{Command: saferm.Delete, Source: protectedPath, Reason: "remove"})
+	if pendingResponse.Outcome != Pending || pendingResponse.Error != "" || len(pendingResponse.Result.Actions) != 1 || pendingResponse.Result.Actions[0].Status != store.Pending {
+		t.Fatalf("💣 no pending delete to view: %+v", pendingResponse)
+	}
+
+	if viewResponse := service.Run(t.Context(), &saferm.Request{Command: saferm.View, ID: strconv.FormatInt(pendingResponse.Result.Actions[0].ID, 10)}); viewResponse.Outcome != Completed {
+		t.Errorf("✗ view of a pending action: %+v", viewResponse)
+	}
+
+	questionResponse := service.Run(t.Context(), &saferm.Request{Command: saferm.Restore, ID: originalID})
+	if questionResponse.Outcome != Confirmation || questionResponse.Result.Confirmation == nil || questionResponse.Result.Confirmation.Occupant == nil {
+		t.Fatalf("💣 no question to confirm: %+v", questionResponse)
+	}
+
+	if missingResponse := service.Run(t.Context(), &saferm.Request{Command: saferm.Restore, ID: "999999"}); missingResponse.Outcome != Failed || !strings.Contains(missingResponse.Error, errs.ErrActionMissing.Error()) {
+		t.Errorf("✗ restore of a missing action: %+v", missingResponse)
+	}
+
+	canceledContext, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	if canceledResponse := service.Run(canceledContext, &saferm.Request{Command: saferm.Restore, ID: originalID}); canceledResponse.Outcome != Canceled || canceledResponse.Error == "" {
+		t.Errorf("✗ canceled request: %+v", canceledResponse)
+	}
+
+	confirmedRequest := saferm.Request{Command: saferm.Restore, ID: originalID, Confirmed: true, ConfirmedOccupant: questionResponse.Result.Confirmation.Occupant}
+
+	for _, malformedRule := range []bool{false, true} {
+		patterns := []string{originalPath}
+		if malformedRule {
+			patterns = append(patterns, "[abc")
+		}
+
+		writeReviewRules(t, home, patterns...)
+
+		blockedResponse := service.Run(t.Context(), &confirmedRequest)
+
+		expectedOutcome := Pending
+		if malformedRule {
+			expectedOutcome = Failed
+		}
+
+		if blockedResponse.Outcome != expectedOutcome || !strings.Contains(blockedResponse.Error, errs.ErrRestorePending.Error()) || strings.Contains(blockedResponse.Error, errs.ErrRuleMalformed.Error()) != malformedRule {
+			t.Errorf("✗ restore onto a protected occupant, malformed rule %v: %q, %s", malformedRule, blockedResponse.Outcome, blockedResponse.Error)
+		}
+
+		if len(blockedResponse.Result.Actions) != 1 || blockedResponse.Result.Actions[0].Status != store.Pending || blockedResponse.Result.Actions[0].Source != originalPath {
+			t.Errorf("✗ the pending delete is not in the result: %+v", blockedResponse.Result)
+		}
+	}
+
+	otherPath := writeServiceFile(t, filepath.Join(home, "other"), "other contents")
+
+	savedResponse := service.Run(t.Context(), &saferm.Request{Command: saferm.Delete, Source: otherPath, Reason: "remove"})
+	if savedResponse.Outcome != Failed || !strings.Contains(savedResponse.Error, errs.ErrRuleMalformed.Error()) || len(savedResponse.Result.Actions) != 1 || savedResponse.Result.Actions[0].Status != store.Pending {
+		t.Errorf("✗ delete while a rule is malformed: %+v", savedResponse)
+	}
+
+	if !t.Failed() {
+		t.Log("✓ every response names its request's outcome")
+	}
+}
+
+// TestDesktopRequests verifies invariant #7: Desktop requests.
+// Test class: Expanded.
+// Test layer: Coverage.
+// Test kind: Permanent.
+// What is under test:
+// A delete and a move that arrive with another requester, a description, and
+// the command-line mark are recorded with the requester GUI and no
+// description. A move and a restore that arrive with the force mark still
+// return the replacement question for an occupied path, record nothing, and
+// leave both files as they were.
+func TestDesktopRequests(t *testing.T) {
+	home := prepareHome(t)
+	writeReviewRules(t, home)
+
+	service := OperationService{}
+	deletedSource := writeServiceFile(t, filepath.Join(home, "deleted"), "deleted contents")
+	movedSource := writeServiceFile(t, filepath.Join(home, "moved"), "moved contents")
+
+	for _, request := range []saferm.Request{
+		{Command: saferm.Delete, Source: deletedSource, Reason: "remove", Requester: "Agent", Description: "typed", CLI: true},
+		{Command: saferm.Move, Source: movedSource, Destination: filepath.Join(home, "destination"), Reason: "file", Requester: "Agent", Description: "typed", CLI: true},
+	} {
+		response := service.Run(t.Context(), &request)
+		if response.Outcome != Completed || len(response.Result.Actions) != 1 {
+			t.Fatalf("💣 no recorded %s to inspect: %+v", request.Command, response)
+		}
+
+		if action := response.Result.Actions[0]; action.Requester != "GUI" || action.Description != "" || action.Type != request.Command || action.Reason != request.Reason {
+			t.Errorf("✗ recorded %s: %+v", request.Command, action)
+		}
+	}
+
+	occupantPath := writeServiceFile(t, deletedSource, "occupying contents")
+	forcedSource := writeServiceFile(t, filepath.Join(home, "forced"), "forced contents")
+
+	for _, request := range []saferm.Request{
+		{Command: saferm.Move, Source: forcedSource, Destination: occupantPath, Reason: "replace", Force: true},
+		{Command: saferm.Restore, ID: "1", Force: true},
+	} {
+		response := service.Run(t.Context(), &request)
+		if response.Outcome != Confirmation || response.Result.Confirmation == nil {
+			t.Errorf("✗ forced %s did not ask: %+v", request.Command, response)
+		}
+	}
+
+	if contents, err := os.ReadFile(occupantPath); err != nil || string(contents) != "occupying contents" {
+		t.Errorf("✗ occupant changed without a question: %q, %v", contents, err)
+	}
+
+	if listed, err := service.List(t.Context(), "", "", 1, 0); err != nil || listed.Total != 2 {
+		t.Errorf("✗ a forced request was recorded: %+v, %v", listed, err)
+	}
+
+	if !t.Failed() {
+		t.Log("✓ desktop requests are attributed to the GUI and always ask before replacing")
+	}
+}
+
+// TestConsentRoundTrip verifies invariant #8: Consent round trip.
+// Test class: Expanded.
+// Test layer: Coverage.
+// Test kind: Permanent.
+// What is under test:
+// A restore onto an occupied path returns a question. The response is encoded
+// as JSON and decoded, its occupant is encoded as JSON and decoded again, and
+// the confirmed request holds that occupant. While another file of other contents has taken
+// the path, that request returns a new question and changes nothing. Once the
+// first occupant is back, the same request restores the original contents and
+// puts the occupant's contents in trash.
+func TestConsentRoundTrip(t *testing.T) {
+	home := prepareHome(t)
+	writeReviewRules(t, home)
+
+	service := OperationService{}
+	originalPath := writeServiceFile(t, filepath.Join(home, "original"), "original contents")
+
+	deleteResponse := service.Run(t.Context(), &saferm.Request{Command: saferm.Delete, Source: originalPath, Reason: "remove"})
+	if deleteResponse.Outcome != Completed || len(deleteResponse.Result.Actions) != 1 {
+		t.Fatalf("💣 no completed delete to restore: %+v", deleteResponse)
+	}
+
+	writeServiceFile(t, originalPath, "occupying contents")
+
+	encodedResponse, err := json.Marshal(service.Run(t.Context(), &saferm.Request{Command: saferm.Restore, ID: "1"}))
+	if err != nil {
+		t.Fatalf("💣 encode the question: %v", err)
+	}
+
+	var questionResponse OperationResponse
+	if err = json.Unmarshal(encodedResponse, &questionResponse); err != nil || questionResponse.Outcome != Confirmation || questionResponse.Result.Confirmation == nil {
+		t.Fatalf("💣 no decoded question: %+v, %v", questionResponse, err)
+	}
+
+	encodedOccupant, err := json.Marshal(questionResponse.Result.Confirmation.Occupant)
+	if err != nil {
+		t.Fatalf("💣 encode the occupant: %v", err)
+	}
+
+	var occupant filesystem.ObservedItem
+	if err = json.Unmarshal(encodedOccupant, &occupant); err != nil {
+		t.Fatalf("💣 decode the occupant: %v", err)
+	}
+
+	confirmedRequest := saferm.Request{Command: saferm.Restore, ID: "1", Confirmed: true, ConfirmedOccupant: &occupant}
+
+	setAsidePath := filepath.Join(home, "set-aside")
+	if err = os.Rename(originalPath, setAsidePath); err != nil {
+		t.Fatalf("💣 set the occupant aside: %v", err)
+	}
+
+	writeServiceFile(t, originalPath, "newer occupying contents")
+
+	if repeatedQuestion := service.Run(t.Context(), &confirmedRequest); repeatedQuestion.Outcome != Confirmation {
+		t.Errorf("✗ a yes covered another item: %+v", repeatedQuestion)
+	}
+
+	if contents, readErr := os.ReadFile(originalPath); readErr != nil || string(contents) != "newer occupying contents" {
+		t.Errorf("✗ the newer occupant changed: %q, %v", contents, readErr)
+	}
+
+	if err = os.Rename(setAsidePath, originalPath); err != nil {
+		t.Fatalf("💣 put the occupant back: %v", err)
+	}
+
+	restoreResponse := service.Run(t.Context(), &confirmedRequest)
+	if restoreResponse.Outcome != Completed || len(restoreResponse.Result.Actions) != 2 {
+		t.Fatalf("💣 the confirmed restore did not finish: %+v", restoreResponse)
+	}
+
+	if contents, readErr := os.ReadFile(originalPath); readErr != nil || string(contents) != "original contents" {
+		t.Errorf("✗ restored contents: %q, %v", contents, readErr)
+	}
+
+	occupyingDelete := restoreResponse.Result.Actions[0]
+	if contents, readErr := os.ReadFile(filepath.Join(occupyingDelete.TrashPath, occupyingDelete.TrashID)); readErr != nil || string(contents) != "occupying contents" {
+		t.Errorf("✗ the occupant is not in trash: %q, %v", contents, readErr)
+	}
+
+	if !t.Failed() {
+		t.Log("✓ a decoded occupant confirms the replacement of exactly that item")
+	}
+}
+
+// TestForegroundRestore verifies invariant #9: Foreground restore.
+// Test class: Expanded.
+// Test layer: Coverage.
+// Test kind: Permanent.
+// What is under test:
+// With a listening notifier and the setting that keeps command-line actions
+// from it, a confirmed restore saves a pending delete for the protected item
+// at the original path, and a delete of another protected item, which arrives
+// with the command-line mark, is then saved pending. The first ID that the
+// notifier receives is the ID of that second delete.
+func TestForegroundRestore(t *testing.T) {
+	home := prepareHome(t)
+	writeReviewRules(t, home)
+
+	service := OperationService{}
+	originalPath := writeServiceFile(t, filepath.Join(home, "original"), "original contents")
+	otherPath := writeServiceFile(t, filepath.Join(home, "other"), "other contents")
+
+	deleteResponse := service.Run(t.Context(), &saferm.Request{Command: saferm.Delete, Source: originalPath, Reason: "remove"})
+	if deleteResponse.Outcome != Completed {
+		t.Fatalf("💣 no completed delete to restore: %+v", deleteResponse)
+	}
+
+	writeServiceFile(t, originalPath, "occupying contents")
+	writeReviewRules(t, home, originalPath, otherPath)
+
+	configPath := filepath.Join(home, config.Directory, config.Filename)
+
+	document, err := os.ReadFile(configPath)
+	if err == nil {
+		err = os.WriteFile(configPath, append(document, []byte("cli-no-notify = true\n")...), 0o600)
+	}
+
+	if err != nil {
+		t.Fatalf("💣 notification setting: %v", err)
+	}
+
+	listener, err := notify.Listen(t.Context(), home)
+	if err != nil {
+		t.Fatalf("💣 no listening notifier: %v", err)
+	}
+
+	questionResponse := service.Run(t.Context(), &saferm.Request{Command: saferm.Restore, ID: "1"})
+	if questionResponse.Result.Confirmation == nil {
+		t.Fatalf("💣 no question to confirm: %+v", questionResponse)
+	}
+
+	blockedResponse := service.Run(t.Context(), &saferm.Request{Command: saferm.Restore, ID: "1", Confirmed: true, ConfirmedOccupant: questionResponse.Result.Confirmation.Occupant})
+	if blockedResponse.Outcome != Pending || len(blockedResponse.Result.Actions) != 1 {
+		t.Fatalf("💣 no pending delete of the occupant: %+v", blockedResponse)
+	}
+
+	unrelatedResponse := service.Run(t.Context(), &saferm.Request{Command: saferm.Delete, Source: otherPath, Reason: "remove", CLI: true})
+	if unrelatedResponse.Outcome != Pending || len(unrelatedResponse.Result.Actions) != 1 {
+		t.Fatalf("💣 no pending delete of the other item: %+v", unrelatedResponse)
+	}
+
+	receivedIDs := make(chan int64, 1)
+	go receivePushedID(listener, receivedIDs)
+
+	select {
+	case receivedID := <-receivedIDs:
+		if receivedID != unrelatedResponse.Result.Actions[0].ID || receivedID == blockedResponse.Result.Actions[0].ID {
+			t.Errorf("✗ first pushed ID %d, want %d and not %d", receivedID, unrelatedResponse.Result.Actions[0].ID, blockedResponse.Result.Actions[0].ID)
+		}
+	case <-time.After(5 * time.Second):
+		t.Errorf("✗ the other request's pending action was not pushed")
+	}
+
+	if err = listener.Close(); err != nil {
+		t.Errorf("✗ close the listener: %v", err)
+	}
+
+	if !t.Failed() {
+		t.Log("✓ a foreground restore pushes nothing for its own pending delete")
+	}
+}
+
 // Test class: Core: Helper.
 func writeReviewRules(t *testing.T, home string, patterns ...string) {
 	t.Helper()
@@ -393,4 +729,43 @@ func rejectRestoreRecording(t *testing.T, home string) {
 	if _, err := database.ExecContext(t.Context(), `CREATE TRIGGER reject_restore BEFORE UPDATE ON actions WHEN NEW.status=4 BEGIN SELECT RAISE(FAIL,'restore recording rejected'); END`); err != nil {
 		t.Fatalf("💣 recording failure fixture: %v", err)
 	}
+}
+
+// prepareHome points the home directory at a new temporary directory and
+// returns that directory's resolved path, which is the form that history
+// records.
+func prepareHome(t *testing.T) string {
+	t.Helper()
+
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatalf("💣 resolve the home directory: %v", err)
+	}
+
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	return home
+}
+
+// writeServiceFile writes the contents to the path and returns the path.
+func writeServiceFile(t *testing.T, path, contents string) string {
+	t.Helper()
+
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatalf("💣 write %q: %v", path, err)
+	}
+
+	return path
+}
+
+// receivePushedID sends the next ID that the listener receives. It sends zero
+// when the listener fails.
+func receivePushedID(listener *notify.Listener, receivedIDs chan<- int64) {
+	receivedID, err := listener.Receive()
+	if err != nil {
+		receivedID = 0
+	}
+
+	receivedIDs <- receivedID
 }

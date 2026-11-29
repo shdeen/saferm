@@ -2,11 +2,11 @@ package store
 
 // Invariants tested:
 //  1. Transactional records: Action and recovery records are created and deleted together.
-//  2. Exclusive execution: Only one caller can claim an unchanged action for execution.
+//  2. Exclusive execution: Only one caller can claim an unchanged action for execution, and a claim for the unchanged item of a request leaves the action unclaimed and unchanged when the source is another or a changed item.
 //  3. Failure history: Subsequent success preserves earlier failure diagnostics.
 //  4. Permanent action IDs: An action ID is never issued again, even after the record that held it is deleted.
-//  5. Linked records: A move and its occupying delete are saved together with ordered IDs and an immutable blocker reference.
-//  6. History upgrades: Opening existing history preserves records and issued IDs while enabling linked actions.
+//  5. Linked records: A move and its occupying delete are saved together with ordered IDs, an immutable blocker reference, and each action's observed source.
+//  6. History upgrades: Opening existing history preserves records and issued IDs while enabling linked actions and observed sources.
 
 import (
 	"context"
@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/shdeen/saferm/internal/errs"
+	"github.com/shdeen/saferm/internal/filesystem"
 )
 
 // TestActionTransactions verifies invariant #1: Transactional records.
@@ -75,18 +76,55 @@ func TestActionTransactions(t *testing.T) {
 // Test layer: Coverage.
 // Test kind: Permanent.
 // What is under test:
+// An action is saved with the observation of a file as its source, and bytes
+// are then appended to the file. A claim for the unchanged item returns the
+// changed-item error and leaves the stored action exactly as it was and the
+// supplied action unchanged. With the observation of the file as it is now,
+// the claim succeeds. An action that was saved without an observation is
+// claimed as well.
 // A second claimant holding the same record version is refused after the first
 // commits its intent. Final recording resolves the action and clears its busy state.
 func TestClaimExclusion(t *testing.T) {
 	history := openHistory(t)
 
-	action := Action{Type: "move", Status: Pending, Reason: "relocate", Source: "/source", Destination: "/destination"}
-	if err := history.Create(t.Context(), &action); err != nil {
+	source := filepath.Join(t.TempDir(), "source.txt")
+	if err := os.WriteFile(source, []byte("contents"), 0o600); err != nil {
+		t.Fatalf("💣 fixture file: %v", err)
+	}
+
+	requested, err := filesystem.ObserveItem(source)
+	if err != nil {
+		t.Fatalf("💣 fixture observation: %v", err)
+	}
+
+	action := Action{Type: "move", Status: Pending, Reason: "relocate", Source: source, Destination: source + " moved", ObservedSource: &requested}
+	if err = history.Create(t.Context(), &action); err != nil {
 		t.Fatalf("💣 fixture action: %v", err)
 	}
 
+	if err = os.WriteFile(source, []byte("contents and more"), 0o600); err != nil {
+		t.Fatalf("💣 change fixture file: %v", err)
+	}
+
+	unclaimed := action
+
+	if err = history.ClaimUnchanged(t.Context(), &action, "move", "approve"); !errors.Is(err, errs.ErrFileChanged) || !reflect.DeepEqual(action, unclaimed) {
+		t.Errorf("✗ claim for a changed source: %+v, %v", action, err)
+	}
+
+	if stored, err := history.Get(t.Context(), action.ID); err != nil || !reflect.DeepEqual(stored, unclaimed) {
+		t.Errorf("✗ a refused claim changed the stored action: %+v, %v", stored, err)
+	}
+
+	current, err := filesystem.ObserveItem(source)
+	if err != nil {
+		t.Fatalf("💣 current observation: %v", err)
+	}
+
+	action.ObservedSource = &current
+
 	secondClaim := action
-	if err := history.Claim(t.Context(), &action, "move", "approve"); err != nil {
+	if err = history.ClaimUnchanged(t.Context(), &action, "move", "approve"); err != nil {
 		t.Errorf("✗ first claim: %v", err)
 	}
 
@@ -101,6 +139,15 @@ func TestClaimExclusion(t *testing.T) {
 	viewed, err := history.Get(t.Context(), action.ID)
 	if err != nil || viewed.InProgress || viewed.Status != Completed || viewed.Decision != "approve" || viewed.ResolvedAt.IsZero() {
 		t.Errorf("✗ final record: %+v, %v", viewed, err)
+	}
+
+	recordedPlainly := Action{Type: "move", Status: Pending, Reason: "relocate", Source: source, Destination: source + " moved again"}
+	if err = history.Create(t.Context(), &recordedPlainly); err != nil {
+		t.Fatalf("💣 fixture action without an observation: %v", err)
+	}
+
+	if err = history.ClaimUnchanged(t.Context(), &recordedPlainly, "move", "approve"); err != nil || !recordedPlainly.InProgress {
+		t.Errorf("✗ claim of an action without an observation: %+v, %v", recordedPlainly, err)
 	}
 
 	if !t.Failed() {
@@ -190,14 +237,18 @@ func TestActionIDsNeverReused(t *testing.T) {
 // Test layer: Coverage.
 // Test kind: Permanent.
 // What is under test:
-// A saved pair has the move's lower ID and the delete as blocker. Pending
+// A saved pair has the move's lower ID and the delete as blocker. Each action
+// is read back with the observed source that it was saved with, and the move,
+// saved without one, with none. Pending
 // dependents include only unresolved matches, and their query releases the
 // connection before claiming or finishing. Deleting blocker history preserves
 // the reference and never permits reuse of its ID.
 func TestLinkedRecords(t *testing.T) {
 	history := openHistory(t)
 	moved := Action{Type: MoveType, Status: Pending, Source: "/source", Destination: "/destination", Reason: "relocate", ReviewRule: "/source"}
-	deleted := Action{Type: DeleteType, Status: Pending, Source: "/destination", TrashID: "occupant", TrashPath: "/trash", Reason: "relocate"}
+	deleted := Action{Type: DeleteType, Status: Pending, Source: "/destination", TrashID: "occupant", TrashPath: "/trash", Reason: "relocate", ObservedSource: &filesystem.ObservedItem{
+		Path: "/destination", Identity: "16777234:8650041", Type: os.ModeDir, ModifiedAt: time.Date(2026, time.March, 9, 14, 5, 6, 123456789, time.UTC),
+	}}
 
 	if err := history.CreatePair(t.Context(), &moved, &deleted); err != nil || moved.ID <= 0 || moved.ID >= deleted.ID || moved.BlockerID != deleted.ID {
 		t.Errorf("✗ pair identities and link: %+v, %+v, %v", moved, deleted, err)
@@ -255,7 +306,9 @@ func TestLinkedRecords(t *testing.T) {
 // What is under test:
 // Repeated and concurrent opens upgrade an earlier database without changing
 // its action, metadata, diagnostic, timestamps, or previously issued IDs.
-// Subsequent linked actions can be read with their complete blocker identity.
+// Subsequent linked actions can be read with their complete blocker identity,
+// and a pending action that is then saved with an observed source is read
+// back with it.
 func TestHistoryUpgrade(t *testing.T) {
 	for _, concurrent := range []bool{false, true} {
 		t.Run(map[bool]string{false: "repeated", true: "concurrent"}[concurrent], func(t *testing.T) {
@@ -304,6 +357,18 @@ func TestHistoryUpgrade(t *testing.T) {
 			storedMove, err := history.Get(t.Context(), moved.ID)
 			if err != nil || storedMove.BlockerID != deleted.ID || storedMove.BlockerID == 0 {
 				t.Errorf("✗ upgraded history lost blocker: %+v, %v", storedMove, err)
+			}
+
+			observed := Action{Type: DeleteType, Status: Pending, Source: "/reviewed", TrashID: "reviewed", TrashPath: "/trash", Reason: "remove", ReviewRule: "/reviewed", ObservedSource: &filesystem.ObservedItem{
+				Path: "/reviewed", Identity: "16777234:91", ModifiedAt: time.Date(2026, time.April, 1, 8, 0, 0, 5, time.UTC), Size: 12,
+			}}
+			if err = history.Create(t.Context(), &observed); err != nil {
+				t.Errorf("✗ upgraded history cannot save an observed source: %v", err)
+			}
+
+			storedObserved, err := history.Get(t.Context(), observed.ID)
+			if err != nil || !reflect.DeepEqual(storedObserved, observed) {
+				t.Errorf("✗ upgraded history lost the observed source: %+v, %v", storedObserved, err)
 			}
 
 			if !t.Failed() {

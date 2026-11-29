@@ -168,7 +168,7 @@ func TestUnreadableMoves(t *testing.T) {
 		t.Errorf("✗ move with an unreadable directory in its source: %+v", freeMove)
 	}
 
-	replacingMove, err := Run(t.Context(), &Request{Command: Move, Source: movingDirectory, Destination: occupantDirectory, Reason: "replace", Overwrite: true, Force: true})
+	replacingMove, err := Run(t.Context(), &Request{Command: Move, Source: movingDirectory, Destination: occupantDirectory, Reason: "replace", Force: true})
 	if err != nil || len(replacingMove.Actions) != 2 {
 		t.Fatalf("💣 no replacing move available for inspection: %+v, %v", replacingMove, err)
 	}

@@ -9,11 +9,14 @@ package main
 
 import (
 	"bytes"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/shdeen/saferm/internal/appstrings"
+	"github.com/shdeen/saferm/internal/config"
 	"github.com/shdeen/saferm/internal/store"
 )
 
@@ -27,7 +30,7 @@ func TestHelpRouting(t *testing.T) {
 	t.Setenv("HOME", "")
 	t.Setenv("USERPROFILE", "")
 
-	for _, name := range []string{"", "delete", "move", "list", "view", "dispose", "restore", "purge", "cleanup", "config"} {
+	for _, name := range []string{"", "delete", "move", "list", "view", "dispose", "restore", "purge", "cleanup", "config", "version"} {
 		arguments := []string{"saferm", "help"}
 		if name != "" {
 			arguments = append(arguments, name)
@@ -60,22 +63,60 @@ func TestHelpRouting(t *testing.T) {
 // Test class: Core.
 // Test kind: Permanent.
 // What is under test:
-// Root help omits operational options; restore includes overwrite and JSON.
-// Expected option texts are read from the maintained help templates.
+// Root help omits operational options; restore and move include force and
+// JSON, and list includes its limit. The list page holds one line for the
+// limit, and that line holds the option and exactly the maintained text of the
+// limit. One of the whole numbers in that text is the built-in list limit that
+// the embedded configuration sets. Expected option texts are read from the
+// maintained help templates.
 func TestHelpOptions(t *testing.T) {
 	root := renderTestHelp(t, []string{"saferm", "help"})
 
 	restore := renderTestHelp(t, []string{"saferm", "help", "restore"})
-	if strings.Contains(root, helpText("flag.overwrite")) {
-		t.Error("✗ root shows restore-only option")
+	if strings.Contains(root, helpText("flag.force")) || strings.Contains(root, helpText("flag.limit")) {
+		t.Error("✗ root shows an option of another command")
+	}
+
+	if !strings.Contains(root, helpText("flag.version")) || !strings.Contains(root, helpText("version.usage")) || strings.Contains(restore, helpText("flag.version")) {
+		t.Error("✗ the version switch and command belong to the root page alone")
 	}
 
 	if strings.Contains(root, helpText("flag.json")) || strings.Contains(renderTestHelp(t, []string{"saferm", "help", "help"}), helpText("flag.json")) {
 		t.Error("✗ help advertises JSON where only help text is produced")
 	}
 
-	if !strings.Contains(restore, helpText("flag.overwrite")) || !strings.Contains(restore, helpText("flag.json")) || !strings.Contains(restore, helpText("flag.force")) {
+	if !strings.Contains(restore, helpText("flag.json")) || !strings.Contains(restore, helpText("flag.force")) {
 		t.Error("✗ restore lacks applicable options")
+	}
+
+	if move := renderTestHelp(t, []string{"saferm", "help", "move"}); !strings.Contains(move, helpText("flag.force")) || strings.Contains(move, helpText("flag.limit")) {
+		t.Error("✗ move options are not its own")
+	}
+
+	list := renderTestHelp(t, []string{"saferm", "help", "list"})
+	if strings.Contains(list, helpText("flag.force")) {
+		t.Error("✗ list options are not its own")
+	}
+
+	embedded, err := config.Decode(config.DefaultDocument)
+	if err != nil || embedded.ListLimit == nil {
+		t.Fatalf("💣 embedded list limit: %v", err)
+	}
+
+	limitText, limitLines := strings.ReplaceAll(helpText("flag.limit"), "`", ""), 0
+
+	for listLine := range strings.SplitSeq(list, "\n") {
+		if shownText, isLimit := strings.CutPrefix(strings.TrimSpace(listLine), "--limit <count>"); isLimit {
+			limitLines++
+
+			if strings.TrimSpace(shownText) != limitText {
+				t.Errorf("✗ the limit's line holds other than its maintained text: %q", listLine)
+			}
+		}
+	}
+
+	if limitLines != 1 || !slices.Contains(regexp.MustCompile(`[0-9]+`).FindAllString(limitText, -1), strconv.Itoa(*embedded.ListLimit)) {
+		t.Errorf("✗ list help has %d lines for its limit, or its text does not name the built-in limit of %d: %q", limitLines, *embedded.ListLimit, limitText)
 	}
 
 	if !t.Failed() {
@@ -121,7 +162,7 @@ func TestHelpAfterArguments(t *testing.T) {
 // The root page and the page of every command end with a line of the options
 // list, so no text follows the options.
 func TestHelpPageContent(t *testing.T) {
-	for _, name := range []string{"", "delete", "move", "list", "view", "dispose", "restore", "purge", "cleanup", "config", "help"} {
+	for _, name := range []string{"", "delete", "move", "list", "view", "dispose", "restore", "purge", "cleanup", "config", "version", "help"} {
 		arguments := []string{"saferm", "help"}
 		if name != "" {
 			arguments = append(arguments, name)
@@ -142,16 +183,17 @@ func TestHelpPageContent(t *testing.T) {
 // Test class: Core.
 // Test kind: Permanent.
 // What is under test:
-// The list page shows its two filters in the usage line and names the value of
-// each filter. The line of each filter lists the values that it accepts, read
+// The list page shows its two filters and its limit in the usage line and names
+// the value of each. The line of each filter lists the values that it accepts, read
 // from the status catalog for the statuses. No page shows a value under the
 // library's generic name.
 func TestHelpOptionForms(t *testing.T) {
 	listPage := renderTestHelp(t, []string{"saferm", "help", "list"})
 	shownTexts := []string{
-		"Usage: saferm list [--type <type>] [--status <status>]\n",
+		"Usage: saferm list [--type <type>] [--status <status>] [--limit <count>]\n",
 		"--type <type>",
 		"--status <status>",
+		"--limit <count>",
 		"delete or move",
 	}
 

@@ -9,14 +9,19 @@ afterEach(cleanup);
 
 // Permanent: history cleanup exposes the existing orphan option without purging files.
 it('submits the selected orphan cleanup option', async function cleanupOrphans() {
-  const perform = vi.fn().mockResolvedValue(true);
+  const submitRequest = vi.fn();
   const user = userEvent.setup();
   render(
     <MantineProvider env="test">
-      <CleanupHistoryDialog busy={false} perform={perform} onClose={vi.fn()} />
+      <CleanupHistoryDialog
+        busy={false}
+        hidden={false}
+        onSubmit={submitRequest}
+        onClose={vi.fn()}
+      />
     </MantineProvider>,
   );
   await user.click(screen.getByRole('checkbox', { name: appstrings.cleanupOrphans }));
   await user.click(screen.getByRole('button', { name: appstrings.cleanupSubmit }));
-  expect(perform).toHaveBeenCalledWith({ Command: 'cleanup', Orphans: true });
+  expect(submitRequest).toHaveBeenCalledWith({ Command: 'cleanup', Orphans: true });
 });

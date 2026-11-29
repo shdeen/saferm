@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Permanent binary checks: recoverable delete, move, restore and replacement;
-consent, independent review, linked decisions, pending notifications, recording
+consent, exit statuses of unfinished requests, independent review, linked decisions, pending notifications, recording
 and transfer failures, unreused action IDs, CLI independence,
 built-in trash and retention settings, values that replace unusable ones, review patterns, folder requests, malformed
-patterns, and the JSON form of results.
+patterns, and the JSON form of results; the command line with no command and the version forms, the text list and its limit, the
+list and notification settings, moves into a directory, answers and approvals that apply to the unchanged item,
+command results and diagnostics, and help options.
 
 Uses copies of a supplied real document. All effects stay in the supplied test
 directory. The caller retains that directory for inspection and cleanup.
@@ -13,11 +15,15 @@ import json
 import os
 from pathlib import Path
 import pty
+import queue
+import re
 import shutil
 import socket
 import sqlite3
 import subprocess
 import sys
+import threading
+import time
 import tomllib
 
 
@@ -63,6 +69,23 @@ class Commands:
             'retain-period = 30\nrequire-review = ' + json.dumps(review) + '\n')
 
 
+def json_documents(written_text):
+    """Return every JSON document that a stream holds, in order; a prompt and a diagnostic are two documents."""
+    decoder, documents, remaining_text = json.JSONDecoder(), [], written_text.strip()
+    while remaining_text:
+        document, document_end = decoder.raw_decode(remaining_text)
+        documents.append(document)
+        remaining_text = remaining_text[document_end:].strip()
+    return documents
+
+
+def restore_pending_text(commands, pending_delete):
+    """Return the diagnostic of a restore that waits for the pending delete of its occupant."""
+    return (commands.catalog['error']['restorePendingDetail']
+            .replace('%w', commands.catalog['error']['restorePending'])
+            .replace('%d', str(pending_delete['id'])).replace('%q', '"' + pending_delete['reviewRule'] + '"'))
+
+
 def baseline(commands):
     commands.configure([])
     source = commands.source('document')
@@ -71,11 +94,11 @@ def baseline(commands):
     restored = commands.run('restore', str(deleted['id']))
     assert restored['status'] == 4 and source.read_bytes() == commands.document.read_bytes()
     commands.configure([str(source)])
-    pending = commands.run('delete', str(source), 'Request document removal')
+    pending = commands.run('delete', str(source), 'Request document removal', exit_code=1)
     assert pending['status'] == 2 and source.exists()
     denied = commands.run('dispose', str(pending['id']), 'deny')
     assert denied['status'] == 3 and source.read_bytes() == commands.document.read_bytes()
-    pending = commands.run('delete', str(source), 'Request document removal')
+    pending = commands.run('delete', str(source), 'Request document removal', exit_code=1)
     approved = commands.run('dispose', str(pending['id']), 'approve')
     assert approved['status'] == 1 and not source.exists()
     commands.run('restore', str(pending['id']))
@@ -113,8 +136,8 @@ def completed_record(commands):
     print('PASS: ordinary history is created with the completed outcome')
 
 
-def occupied_move_refusal(commands):
-    # Kind: permanent. An ordinary move preserves both occupied paths and adds no history.
+def occupied_move_question(commands):
+    # Kind: permanent. A move to an occupied path that gets no answer preserves both items and adds no history.
     commands.configure([])
     source = commands.source('refused-move-source')
     destination = commands.source('refused-move-destination')
@@ -122,11 +145,12 @@ def occupied_move_refusal(commands):
     destination.write_bytes(occupant_bytes)
     previous_history = commands.run('list')
     process = commands.invoke('move', str(source), str(destination), 'Relocate document', exit_code=1)
-    assert not process.stdout and commands.catalog['error']['fileExists'] in process.stderr, process
+    assert json.loads(process.stdout)['notice'] == commands.catalog['notice']['canceled'], process
+    assert json.loads(process.stderr)['path'] == str(destination), process
     assert source.read_bytes() == commands.document.read_bytes()
     assert destination.read_bytes() == occupant_bytes
     assert commands.run('list') == previous_history
-    print('PASS: an ordinary move refuses an occupied destination without changes')
+    print('PASS: an unanswered move to an occupied destination changes nothing')
 
 
 def execution_before_recording(commands):
@@ -173,7 +197,7 @@ def request_push(commands):
         address = '127.0.0.1:' + str(listener.getsockname()[1])
         endpoint = commands.directory / '.saferm' / 'notifications.json'
         endpoint.write_text(json.dumps({'address': address, 'token': 'test-token'}))
-        pending = commands.run('delete', str(source), 'Request document removal')
+        pending = commands.run('delete', str(source), 'Request document removal', exit_code=1)
         connection, _ = listener.accept()
         with connection:
             message = json.load(connection.makefile())
@@ -211,16 +235,13 @@ def restore_preservation(commands):
         occupant_bytes = (Path(__file__).resolve().parents[1] / 'LICENSE').read_bytes()
         source.write_bytes(occupant_bytes)
         before_confirmation = commands.run('list')
-        force_only = commands.invoke('restore', '--force', str(original['id']), exit_code=1)
-        assert not force_only.stdout and commands.catalog['error']['fileExists'] in force_only.stderr
-        assert commands.run('list') == before_confirmation and source.read_bytes() == occupant_bytes
         for answer in ('n\n', '', 'yes'):
-            refused = commands.invoke('restore', '--overwrite', str(original['id']), answer=answer)
+            refused = commands.invoke('restore', str(original['id']), answer=answer, exit_code=1)
             assert json.loads(refused.stdout)['notice'] == commands.catalog['notice']['canceled'], refused
             assert json.loads(refused.stderr)['path'] == original['source'], refused.stderr
             assert commands.run('list') == before_confirmation
             assert source.read_bytes() == occupant_bytes
-        restored = commands.run('restore', '--overwrite', str(original['id']), answer='y\n')
+        restored = commands.run('restore', str(original['id']), answer='y\n')
         assert len(restored['actions']) == 2, restored
         saved_occupant, restored_original = restored['actions']
         assert saved_occupant['type'] == 'delete' and saved_occupant['status'] == 1
@@ -241,11 +262,10 @@ def restore_review(commands):
     occupant_bytes = (Path(__file__).resolve().parents[1] / 'LICENSE').read_bytes()
     source.write_bytes(occupant_bytes)
     commands.configure([str(source)])
-    pending_process = commands.invoke('restore', '--overwrite', '--force', str(original['id']), exit_code=1)
+    pending_process = commands.invoke('restore', '--force', str(original['id']), exit_code=1)
     pending_delete = commands.printed_json(pending_process)
     assert pending_delete['type'] == 'delete' and pending_delete['status'] == 2
-    error_text = commands.catalog['error']['restorePendingDetail'].replace('%w', commands.catalog['error']['restorePending'])
-    assert json.loads(pending_process.stderr)['error'] == error_text % pending_delete['id'], pending_process.stderr
+    assert json.loads(pending_process.stderr)['error'] == restore_pending_text(commands, pending_delete), pending_process.stderr
     assert commands.run('view', str(original['id'])) == original
     assert source.read_bytes() == occupant_bytes
     commands.run('dispose', str(pending_delete['id']), 'approve')
@@ -273,7 +293,7 @@ def restore_recording_failures(commands):
             database.execute('CREATE TRIGGER reject_restore ' + statement +
                              " BEGIN SELECT RAISE(FAIL,'recording rejected by verification'); END")
         try:
-            process = commands.invoke('restore', '--overwrite', '--force', str(original['id']), exit_code=1)
+            process = commands.invoke('restore', '--force', str(original['id']), exit_code=1)
             response = json.loads(process.stdout)
             affected_actions = response['actions'] if 'actions' in response else [response]
             saved_occupant = affected_actions[0]
@@ -306,17 +326,13 @@ def move_replacement(commands, listener):
     occupant_bytes = (Path(__file__).resolve().parents[1] / 'LICENSE').read_bytes()
     destination.write_bytes(occupant_bytes)
     previous_history = commands.run('list')
-    for flags in ([], ['--force']):
-        refused = commands.invoke('move', *flags, str(source), str(destination), 'Relocate document', exit_code=1)
-        assert commands.catalog['error']['fileExists'] in refused.stderr
-        assert not refused.stdout and commands.run('list') == previous_history
     for answer in ('n\n', '', 'yes'):
-        refused = commands.invoke('move', '--overwrite', str(source), str(destination), 'Relocate document', answer=answer)
+        refused = commands.invoke('move', str(source), str(destination), 'Relocate document', answer=answer, exit_code=1)
         assert json.loads(refused.stdout)['notice'] == commands.catalog['notice']['canceled']
         assert json.loads(refused.stderr)['path'] == str(destination)
         assert commands.run('list') == previous_history
         assert source.read_bytes() == commands.document.read_bytes() and destination.read_bytes() == occupant_bytes
-    replaced = commands.run('move', '--overwrite', '--requester', 'Agent', '--description', 'Document relocation',
+    replaced = commands.run('move', '--requester', 'Agent', '--description', 'Document relocation',
                             str(source), str(destination), 'Relocate document', answer='y\n')
     assert len(replaced['actions']) == 2, replaced
     moved, deleted = replaced['actions']
@@ -329,7 +345,7 @@ def move_replacement(commands, listener):
     assert (commands.directory / 'trash' / deleted['trashID']).read_bytes() == occupant_bytes
     assert commands.run('view', str(moved['id'])) == moved and commands.run('view', str(deleted['id'])) == deleted
     assert_notifications(listener, [])
-    print('PASS: replacement consent, force scope, ordered history, metadata, and recoverable contents')
+    print('PASS: replacement consent, ordered history, metadata, and recoverable contents')
 
 
 def move_review(commands, listener):
@@ -342,7 +358,7 @@ def move_review(commands, listener):
         destination.write_bytes(occupant_bytes)
         rules = ([str(source)] if source_review else []) + ([str(destination)] if occupant_review else [])
         commands.configure(rules)
-        replaced = commands.run('move', '--overwrite', '-f', str(source), str(destination), 'Relocate document')
+        replaced = commands.run('move', '-f', str(source), str(destination), 'Relocate document', exit_code=1)
         moved, deleted = replaced['actions']
         assert 0 < moved['id'] < deleted['id'] and moved['blockerID'] == deleted['id']
         assert moved['status'] == 2 and bool(moved.get('reviewRule')) == source_review
@@ -374,12 +390,12 @@ def move_linked_decisions(commands, listener):
             occupant_bytes = (Path(__file__).resolve().parents[1] / 'LICENSE').read_bytes()
             destination.write_bytes(occupant_bytes)
             commands.configure([str(destination)] + ([str(source)] if source_review else []))
-            replaced = commands.run('move', '--overwrite', '--force', str(source), str(destination), 'Relocate document')
+            replaced = commands.run('move', '--force', str(source), str(destination), 'Relocate document', exit_code=1)
             moved, deleted = replaced['actions']
             assert_notifications(listener, [deleted['id'], moved['id']])
             previous_history = commands.run('list')
             for answer in ('n\n', ''):
-                refused = commands.invoke('dispose', str(moved['id']), decision, answer=answer)
+                refused = commands.invoke('dispose', str(moved['id']), decision, answer=answer, exit_code=1)
                 question = json.loads(refused.stderr)
                 assert question['moveID'] == moved['id'] and question['blockerID'] == deleted['id']
                 assert question['path'] == str(destination)
@@ -411,7 +427,7 @@ def move_delete_denial(commands, listener):
         source = commands.source(f'denied-{missing_occupant}-source')
         destination = commands.source(f'denied-{missing_occupant}-destination')
         commands.configure([str(destination)])
-        replaced = commands.run('move', '--overwrite', '--force', str(source), str(destination), 'Relocate document')
+        replaced = commands.run('move', '--force', str(source), str(destination), 'Relocate document', exit_code=1)
         moved, deleted = replaced['actions']
         assert_notifications(listener, [deleted['id'], moved['id']])
         if missing_occupant:
@@ -453,7 +469,7 @@ def move_transfer_failure(commands, listener):
             pass
         else:
             raise AssertionError('Test permissions did not prevent directory creation')
-        failed = commands.run('move', '--overwrite', '--force', str(source), str(destination), 'Relocate document', exit_code=1)
+        failed = commands.run('move', '--force', str(source), str(destination), 'Relocate document', exit_code=1)
         moved, deleted = failed['actions']
         assert moved['status'] == 3 and moved['decision'] == 'deny' and moved['resolvedAt']
         assert deleted['status'] == 6 and deleted['failure'] and deleted['resolvedAt']
@@ -472,7 +488,7 @@ def move_transfer_failure(commands, listener):
 
 
 def move_repeated_destination(commands, listener):
-    # Kind: permanent. Independent moves use separate deletes in either approval order.
+    # Kind: permanent. Independent moves use separate deletes; approval applies only to the occupant of the request.
     for reverse in (False, True):
         sources = [commands.source(f'repeated-{reverse}-{index}') for index in range(2)]
         sources[1].write_bytes((Path(__file__).resolve().parents[1] / 'LICENSE').read_bytes())
@@ -481,23 +497,27 @@ def move_repeated_destination(commands, listener):
         occupant_bytes = (Path(__file__).resolve().parents[1] / 'go.mod').read_bytes()
         destination.write_bytes(occupant_bytes)
         commands.configure([str(destination)])
-        pairs = [commands.run('move', '--overwrite', '--force', str(source), str(destination), 'Relocate document')['actions'] for source in sources]
+        pairs = [commands.run('move', '--force', str(source), str(destination), 'Relocate document', exit_code=1)['actions'] for source in sources]
         assert len({action['id'] for pair in pairs for action in pair}) == 4
         assert all(action['status'] == 2 for pair in pairs for action in pair)
         assert_notifications(listener, [action['id'] for pair in pairs for action in (pair[1], pair[0])])
         assert destination.read_bytes() == occupant_bytes
         order = [1, 0] if reverse else [0, 1]
-        retained_bytes = occupant_bytes
-        for index in order:
-            moved, deleted = pairs[index]
-            commands.run('dispose', str(deleted['id']), 'approve')
-            assert commands.run('view', str(moved['id']))['status'] == 1
-            assert destination.read_bytes() == source_bytes[index]
-            assert (commands.directory / 'trash' / deleted['trashID']).read_bytes() == retained_bytes
-            retained_bytes = source_bytes[index]
-        assert all(not source.exists() for source in sources)
+        moved, deleted = pairs[order[0]]
+        commands.run('dispose', str(deleted['id']), 'approve')
+        assert commands.run('view', str(moved['id']))['status'] == 1
+        assert destination.read_bytes() == source_bytes[order[0]] and not sources[order[0]].exists()
+        assert (commands.directory / 'trash' / deleted['trashID']).read_bytes() == occupant_bytes
+        waiting_move, waiting_delete = pairs[order[1]]
+        refused = commands.invoke('dispose', str(waiting_delete['id']), 'approve', exit_code=1)
+        assert commands.catalog['error']['fileChanged'] in refused.stderr, refused.stderr
+        assert destination.read_bytes() == source_bytes[order[0]] and sources[order[1]].read_bytes() == source_bytes[order[1]]
+        assert not (commands.directory / 'trash' / waiting_delete['trashID']).exists()
+        assert [commands.run('view', str(action['id']))['status'] for action in (waiting_move, waiting_delete)] == [2, 2]
+        denied = commands.run('dispose', str(waiting_delete['id']), 'deny')
+        assert {action['id']: action['status'] for action in denied['actions']} == {waiting_move['id']: 3, waiting_delete['id']: 3}, denied
         assert_notifications(listener, [])
-    print('PASS: separate occupying deletes preserve every displaced item in either approval order')
+    print('PASS: of two moves to one destination, approval replaces the requested occupant once and refuses the other')
 
 
 def move_recording_failure(commands, listener):
@@ -512,7 +532,7 @@ def move_recording_failure(commands, listener):
     with sqlite3.connect(database_path) as database:
         database.execute("CREATE TRIGGER reject_pair BEFORE INSERT ON actions BEGIN SELECT RAISE(FAIL,'pair recording rejected'); END")
     try:
-        failed = commands.invoke('move', '--overwrite', '--force', str(source), str(destination), 'Relocate document', exit_code=1)
+        failed = commands.invoke('move', '--force', str(source), str(destination), 'Relocate document', exit_code=1)
         deleted = commands.printed_json(failed)
         assert deleted['id'] == 0 and not deleted.get('blockerID') and 'actions' not in deleted
         assert deleted['type'] == 'delete' and deleted['status'] == 1
@@ -533,7 +553,7 @@ def move_preparation(commands, listener):
     destination = commands.directory / 'empty-destination'
     settings = commands.directory / '.saferm' / 'config.toml'
     settings.write_text('require-review = []\n')
-    moved = commands.run('move', '--overwrite', str(source), str(destination), 'Relocate document')
+    moved = commands.run('move', str(source), str(destination), 'Relocate document')
     assert moved['status'] == 1 and not moved.get('blockerID')
     assert destination.read_bytes() == commands.document.read_bytes() and not source.exists()
     assert_notifications(listener, [])
@@ -543,7 +563,7 @@ def move_preparation(commands, listener):
     directory.mkdir()
     source = commands.source('overlap-directory/source')
     previous_history = commands.run('list')
-    refused = commands.invoke('move', '--overwrite', '--force', str(source), str(directory), 'Relocate document', exit_code=1)
+    refused = commands.invoke('move', '--force', str(source), str(directory), 'Relocate document', exit_code=1)
     assert commands.catalog['error']['fileOverlap'] in refused.stderr
     assert source.read_bytes() == commands.document.read_bytes() and commands.run('list') == previous_history
     assert_notifications(listener, [])
@@ -551,7 +571,7 @@ def move_preparation(commands, listener):
     source = commands.source('missing-move-source')
     destination = commands.source('missing-move-destination')
     commands.configure([str(source)])
-    pair = commands.run('move', '--overwrite', '--force', str(source), str(destination), 'Relocate document')
+    pair = commands.run('move', '--force', str(source), str(destination), 'Relocate document', exit_code=1)
     moved, deleted = pair['actions']
     assert moved['status'] == 2 and deleted['status'] == 1
     assert_notifications(listener, [moved['id']])
@@ -582,9 +602,9 @@ def replacement_trash_location(commands, listener):
                 if operation == 'restore':
                     original = commands.run('move', str(moving_directory), str(occupant_path), 'Relocate document directory')
                     moving_directory, occupant_path = occupant_path, moving_directory
-                    arguments = ['restore', '--overwrite', '--force', str(original['id'])]
+                    arguments = ['restore', '--force', str(original['id'])]
                 else:
-                    arguments = ['move', '--overwrite', '--force', str(moving_directory), str(occupant_path), 'Replace document directory']
+                    arguments = ['move', '--force', str(moving_directory), str(occupant_path), 'Replace document directory']
                 occupant_bytes = (Path(__file__).resolve().parents[1] / 'LICENSE').read_bytes()
                 occupant_path.write_bytes(occupant_bytes)
                 trash_directory = moving_directory / 'trash'
@@ -669,7 +689,7 @@ def omitted_or_blank_trash_path(commands):
 
         destination = commands.directory / (label + '-trash-destination')
         destination.write_bytes(occupant_bytes)
-        pair = commands.run('move', '--overwrite', '--force', str(source), str(destination), 'Relocate document')
+        pair = commands.run('move', '--force', str(source), str(destination), 'Relocate document')
         moved, occupying = pair['actions']
         assert moved['status'] == 1 and occupying['status'] == 1, (label, pair)
         assert (built_in_directory / occupying['trashID']).read_bytes() == occupant_bytes, label
@@ -794,14 +814,14 @@ def invalid_trash_path(commands):
         assert (built_in_directory / deleted['trashID']).read_bytes() == commands.document.read_bytes()
 
         source.write_bytes(occupant_bytes)
-        restored, occupying = commands.run('restore', '--overwrite', '--force', str(deleted['id']))['actions'][::-1]
+        restored, occupying = commands.run('restore', '--force', str(deleted['id']))['actions'][::-1]
         assert restored['status'] == 4 and occupying['status'] == 1, (label, restored, occupying)
         assert source.read_bytes() == commands.document.read_bytes()
         assert (built_in_directory / occupying['trashID']).read_bytes() == occupant_bytes
 
         destination = commands.directory / (label + '-destination')
         destination.write_bytes(occupant_bytes)
-        moved, replaced = commands.run('move', '--overwrite', '--force', str(source), str(destination), 'Replace document')['actions']
+        moved, replaced = commands.run('move', '--force', str(source), str(destination), 'Replace document')['actions']
         assert moved['status'] == 1 and replaced['status'] == 1, (label, moved, replaced)
         assert (built_in_directory / replaced['trashID']).read_bytes() == occupant_bytes
         assert destination.read_bytes() == commands.document.read_bytes() and not source.exists()
@@ -834,7 +854,7 @@ def assert_pending(commands, pattern, *arguments):
     source = Path(arguments[1])
     link_target = source.readlink() if source.is_symlink() else None
     source_bytes = None if link_target or source.is_dir() else source.read_bytes()
-    action = commands.run(*arguments)
+    action = commands.run(*arguments, exit_code=1)
     assert action['status'] == 2 and action.get('reviewRule') == pattern, (pattern, action)
     assert source.is_symlink() == bool(link_target) and (source.is_symlink() or source.exists()), source
     if link_target:
@@ -1020,12 +1040,12 @@ def unreadable_folders(commands):
             locked_folder.chmod(0)
             warning = commands.catalog['warning']['unreadable'].replace('%q', json.dumps(str(locked_folder)))
             if json_requested:
-                delete_output = json.loads(commands.invoke('delete', str(source), 'Remove old downloads').stdout)
+                delete_output = json.loads(commands.invoke('delete', str(source), 'Remove old downloads', exit_code=1).stdout)
                 assert [action['source'] for action in delete_output['actions']] == [str(source)], delete_output
                 assert delete_output.get('problems') == (None if key_is_visible else [warning]), delete_output
             else:
                 command_process = plain_output(commands, 'delete', str(source), 'Remove old downloads')
-                assert command_process.returncode == 0 and (warning in command_process.stdout.splitlines()) != key_is_visible, command_process
+                assert command_process.returncode == 1 and (warning in command_process.stdout.splitlines()) != key_is_visible, command_process
             pending_actions = commands.run('list', '--status', 'pending')
             assert pending_actions and pending_actions[-1]['source'] == str(source), pending_actions
             pending_action = pending_actions[-1]
@@ -1045,7 +1065,7 @@ def occupant_contents(commands):
     commands.configure(['*.pem'])
     unprotected_moving_folder = place(commands, 'occupied/plain-moving/document').parent
     unprotected_occupant_folder = place(commands, 'occupied/plain-occupant/notes/a.txt').parents[1]
-    replacement_result = commands.run('move', '--overwrite', '--force', str(unprotected_moving_folder),
+    replacement_result = commands.run('move', '--force', str(unprotected_moving_folder),
                                       str(unprotected_occupant_folder), 'Replace folder')
     move_action, delete_action = replacement_result['actions']
     assert move_action['status'] == delete_action['status'] == 1 and 'reviewRule' not in delete_action, replacement_result
@@ -1054,7 +1074,7 @@ def occupant_contents(commands):
     assert (commands.directory / 'trash' / delete_action['trashID'] / 'notes' / 'a.txt').read_bytes() == commands.document.read_bytes()
     moving_folder = place(commands, 'occupied/moving/document').parent
     occupant_folder = place(commands, 'occupied/occupant/keys/a.pem').parents[1]
-    replacement_result = commands.run('move', '--overwrite', '--force', str(moving_folder), str(occupant_folder), 'Replace folder')
+    replacement_result = commands.run('move', '--force', str(moving_folder), str(occupant_folder), 'Replace folder', exit_code=1)
     move_action, delete_action = replacement_result['actions']
     assert move_action['status'] == 2 and 'reviewRule' not in move_action and move_action['blockerID'] == delete_action['id'], replacement_result
     assert delete_action['status'] == 2 and delete_action['reviewRule'] == '*.pem', replacement_result
@@ -1067,18 +1087,17 @@ def occupant_contents(commands):
     original_action = commands.run('delete', str(original_path), 'Retain original folder')
     place(commands, 'occupied/original/keys/a.pem')
     commands.configure(['*.pem'])
-    restoration_result = commands.run('restore', '--overwrite', '--force', str(unprotected_original_action['id']))
+    restoration_result = commands.run('restore', '--force', str(unprotected_original_action['id']))
     occupant_delete, restored_action = restoration_result['actions']
     assert occupant_delete['type'] == 'delete' and occupant_delete['status'] == 1 and 'reviewRule' not in occupant_delete, restoration_result
     assert restored_action['id'] == unprotected_original_action['id'] and restored_action['status'] == 4, restoration_result
     assert (unprotected_original_folder / 'document').read_bytes() == commands.document.read_bytes()
     assert not (unprotected_original_folder / 'notes').exists()
     assert (commands.directory / 'trash' / occupant_delete['trashID'] / 'notes' / 'a.txt').read_bytes() == commands.document.read_bytes()
-    command_process = commands.invoke('restore', '--overwrite', '--force', str(original_action['id']), exit_code=1)
+    command_process = commands.invoke('restore', '--force', str(original_action['id']), exit_code=1)
     pending_delete = commands.printed_json(command_process)
     assert pending_delete['type'] == 'delete' and pending_delete['status'] == 2 and pending_delete['reviewRule'] == '*.pem'
-    error_text = commands.catalog['error']['restorePendingDetail'].replace('%w', commands.catalog['error']['restorePending'])
-    assert json.loads(command_process.stderr)['error'] == error_text % pending_delete['id'], command_process.stderr
+    assert json.loads(command_process.stderr)['error'] == restore_pending_text(commands, pending_delete), command_process.stderr
     assert (original_path / 'keys' / 'a.pem').read_bytes() == commands.document.read_bytes()
     assert commands.run('view', str(original_action['id'])) == original_action
     print('PASS: replacement checks the contents of the occupant it would delete')
@@ -1121,9 +1140,9 @@ def action_lists(commands):
     # Kind: permanent. With --json, a delete, move, dispose, or restore prints a result whose
     # actions list holds every action, also when it holds one; view prints one action object and
     # list prints a list of actions.
-    def listed_action(*arguments):
+    def listed_action(*arguments, exit_code=0):
         """Run a command that must print a result holding only a list of one action; return the action."""
-        printed_result = json.loads(commands.invoke(*arguments).stdout)
+        printed_result = json.loads(commands.invoke(*arguments, exit_code=exit_code).stdout)
         assert list(printed_result) == ['actions'] and len(printed_result['actions']) == 1, (arguments, printed_result)
         return printed_result['actions'][0]
 
@@ -1137,7 +1156,7 @@ def action_lists(commands):
     move_action = listed_action('move', str(source), str(destination), 'Relocate document')
     assert move_action['type'] == 'move' and move_action['status'] == 1 and destination.exists(), move_action
     commands.configure([str(destination)])
-    pending_action = listed_action('delete', str(destination), 'Remove relocated document')
+    pending_action = listed_action('delete', str(destination), 'Remove relocated document', exit_code=1)
     assert pending_action['status'] == 2 and destination.exists(), pending_action
     denied_action = listed_action('dispose', str(pending_action['id']), 'deny')
     assert denied_action['id'] == pending_action['id'] and denied_action['status'] == 3 and destination.exists(), denied_action
@@ -1164,10 +1183,821 @@ def assert_notifications(listener, action_ids):
         raise AssertionError('Unexpected pending notification: ' + str(json.load(connection.makefile())))
 
 
+def new_home(shared_commands, name):
+    """Return commands that use their own new home directory under the shared test directory."""
+    return Commands(shared_commands.binary, shared_commands.directory / name, shared_commands.document)
+
+
+def text_output(commands, *arguments, answer='', exit_code=0):
+    """Run the binary without --json, check its exit status, and return the completed process."""
+    process = subprocess.run([commands.binary, *arguments], env=commands.environment, input=answer,
+                             capture_output=True, text=True, timeout=10)
+    assert process.returncode == exit_code, (arguments, process.returncode, process.stdout, process.stderr)
+    return process
+
+
+def write_settings(commands, review, extra_settings=''):
+    """Write a configuration with the test trash directory, the review patterns, and further settings."""
+    settings_directory = commands.directory / '.saferm'
+    settings_directory.mkdir(exist_ok=True)
+    (settings_directory / 'config.toml').write_text(
+        'trash-path = ' + json.dumps(str(commands.directory / 'trash')) + '\n' + extra_settings
+        + 'require-review = ' + json.dumps([str(pattern) for pattern in review]) + '\n')
+
+
+def read_question(process, expects_json, seconds=10):
+    """Return the question that the process wrote to standard error, and the queue that receives the characters after it.
+
+    A text question is one line. A JSON question is one complete JSON object, however it is laid out and whether or not a
+    line break follows it. The queue ends with an empty string when standard error closes. Fails when the question does
+    not arrive in time."""
+    error_characters = queue.Queue()
+
+    def collect_characters():
+        while True:
+            error_character = process.stderr.read(1)
+            error_characters.put(error_character)
+            if error_character == '':
+                return
+
+    threading.Thread(target=collect_characters, daemon=True).start()
+    question, deadline = '', time.monotonic() + seconds
+    while True:
+        try:
+            error_character = error_characters.get(timeout=max(0.0, deadline - time.monotonic()))
+        except queue.Empty:
+            error_character = ''
+        if error_character == '':
+            process.kill()
+            raise AssertionError('no complete question on standard error: ' + repr(question))
+        question += error_character
+        if not expects_json and error_character == '\n':
+            return question, error_characters
+        if expects_json and error_character == '}':
+            try:
+                json.loads(question)
+            except json.JSONDecodeError:
+                continue
+            return question, error_characters
+
+
+def read_remainder(error_characters, seconds=10):
+    """Return the text that the queue of read_question receives until standard error closes."""
+    remainder = ''
+    while True:
+        error_character = error_characters.get(timeout=seconds)
+        if error_character == '':
+            return remainder
+        remainder += error_character
+
+
+def occupant_bytes():
+    """Return bytes that differ from the supplied document's, for an item that occupies a path."""
+    return (Path(__file__).resolve().parents[1] / 'LICENSE').read_bytes()
+
+
+# ---- Open change: CLI history, replacement consent, and command results ----
+
+
+def root_command_line(shared_commands):
+    # Kind: permanent. No command and the help forms show one page; an unknown command is named; root flags stay rejected.
+    commands = new_home(shared_commands, 'root-command-line')
+    commands.configure([])
+    for _ in range(2):
+        shown, help_page = text_output(commands), text_output(commands, 'help')
+        assert (shown.stdout, shown.stderr) == (help_page.stdout, '') and shown.stdout, (shown, help_page)
+        source = commands.source('recorded document')
+        commands.run('delete', str(source), 'Remove document')
+    assert source.name in text_output(commands, 'list').stdout
+    help_pages = [text_output(commands, *help_form).stdout for help_form in (['help'], ['--help'], ['-h'])]
+    assert help_pages[0] == help_pages[1] == help_pages[2], help_pages
+    assert all(name in help_pages[0] for name in ('delete', 'move', 'list', 'view', 'dispose', 'restore', 'purge', 'cleanup', 'config'))
+    unknown = text_output(commands, 'show', exit_code=1)
+    assert unknown.stdout == '' and unknown.stderr == '"show": ' + commands.catalog['error']['commandUnknown'] + '\n', unknown
+    for root_flags in (['-j'], ['--json'], ['--limit', '3']):
+        rejected = text_output(commands, *root_flags, exit_code=1)
+        assert rejected.stdout == '' and rejected.stderr, rejected
+    print('PASS: no command and the help forms show one page, an unknown command is named, and root flags are rejected')
+
+
+def version_forms(shared_commands):
+    # Kind: permanent. The three version forms print the build's stamped version without settings or history.
+    commands = new_home(shared_commands, 'version-forms')
+    build_information = subprocess.run(['go', 'version', '-m', commands.binary], stdout=subprocess.PIPE, text=True, check=True).stdout
+    module_fields = next(line.split() for line in build_information.splitlines() if line.split()[:1] == ['mod'])
+    stamped_version = module_fields[2].removeprefix('v')
+    assert stamped_version, build_information
+    settings = commands.directory / '.saferm' / 'config.toml'
+    settings.parent.mkdir()
+    settings.write_text('invalid = [')
+    for version_form in (['version'], ['--version'], ['-v']):
+        shown = text_output(commands, *version_form)
+        assert shown.stdout == stamped_version + '\n' and shown.stderr == '', (version_form, shown)
+    assert json.loads(text_output(commands, 'version', '--json').stdout) == {'version': stamped_version}
+    for version_switch in ('--version', '-v'):
+        refused = text_output(commands, version_switch, 'config', '--setup', '--reset', answer='y\n', exit_code=1)
+        assert refused.stdout == '' and commands.catalog['error']['inputInvalid'] in refused.stderr, refused
+        assert text_output(commands, version_switch, 'config', '--help').stdout == text_output(commands, 'help', 'config').stdout != ''
+    assert sorted(path.name for path in settings.parent.iterdir()) == ['config.toml'] and settings.read_text() == 'invalid = ['
+    print('PASS: version, --version, and -v print the stamped version (' + stamped_version + ') without settings or history')
+
+
+LIST_COLUMNS = ('id', 'date', 'type', 'status', 'requester', 'reason', 'paths')
+
+
+def read_rows(commands, list_lines):
+    """Return the cells of each line of a text list after its line of headings, keyed by the names of the columns.
+
+    A cell is the text that a line holds from the position where its catalog heading begins to the position where the
+    next heading begins, without the spaces after it."""
+    column_starts, search_start = [], 0
+    for column in LIST_COLUMNS:
+        heading = commands.catalog['listHeading'][column]
+        assert heading in list_lines[0][search_start:], (heading, list_lines)
+        column_starts.append(list_lines[0].index(heading, search_start))
+        search_start = column_starts[-1] + len(heading)
+    column_ends = column_starts[1:] + [None]
+    return [{column: list_line[start:end].rstrip(' ') for column, start, end in zip(LIST_COLUMNS, column_starts, column_ends)}
+            for list_line in list_lines[1:]]
+
+
+def list_rows(shared_commands):
+    # Kind: permanent. The text list shows one line for each action under a line of headings, shortens long
+    # values, and shows pending actions first and then the most recent, oldest first, within its limit. A
+    # terminal and a pipe receive the same lines.
+    commands = new_home(shared_commands, 'list-rows')
+    held_document, held_folder = commands.directory / 'held document.txt', commands.directory / 'held folder'
+    commands.configure([str(held_document), str(held_folder)])
+    first_delete = commands.run('delete', str(commands.source('first document.txt')), 'Remove the first document')
+    odd_delete = commands.run('delete', str(commands.source('odd\tname\nwith breaks.txt')), 'Remove the oddly named document')
+    pending_delete = commands.run('delete', str(commands.source(held_document.name)), 'Remove the held document', exit_code=1)
+    moving = place(commands, 'client engagements/2026 quarterly reviews/supporting material/charts and tables/'
+                             'final versions/summary chart.png')
+    long_reason = ('Archive the chart because the quarterly review closed and the folder is being cleared this week '
+                   'before the next engagement starts')
+    completed_move = commands.run('move', '--requester', 'Agent One', str(moving), str(moving.with_name('archived chart.png')),
+                                  long_reason)
+    pending_move = commands.run('move', str(place(commands, 'held folder/moving document.txt')),
+                                str(commands.directory / 'moved document.txt'), 'Relocate the held document', exit_code=1)
+    later_deletes = [commands.run('delete', str(commands.source(f'later document {index}.txt')), 'Remove a later document')
+                     for index in range(3)]
+    recorded_actions = (first_delete, odd_delete, pending_delete, completed_move, pending_move, *later_deletes)
+    assert [action['status'] for action in recorded_actions] == [1, 1, 2, 1, 2, 1, 1, 1], recorded_actions
+
+    labels, ellipsis = commands.catalog['list'], commands.catalog['list']['ellipsis']
+    arrow = ' ' + labels['to'] + ' '
+
+    def listed(shown_actions, match_count, *arguments):
+        """Check that the list shows exactly these actions, one line each and in this order, directly followed by
+        the count of the matches when it leaves some out. Return the cells of the lines."""
+        list_lines = text_output(commands, 'list', *arguments).stdout.splitlines()
+        count_lines = [labels['omitted'] % (len(shown_actions), match_count)] if len(shown_actions) < match_count else []
+        assert list_lines[1 + len(shown_actions):] == count_lines, (arguments, list_lines)
+        shown_rows = read_rows(commands, list_lines[:1 + len(shown_actions)])
+        assert [row_cells['id'] for row_cells in shown_rows] == [str(action['id']) for action in shown_actions], (arguments, list_lines)
+        return shown_rows
+
+    every_action = [pending_delete, pending_move, first_delete, odd_delete, completed_move, *later_deletes]
+    shown_rows = listed(every_action, 8)
+    for row_cells, action in zip(shown_rows, every_action):
+        created = datetime.strptime(action['createdAt'][:19], '%Y-%m-%dT%H:%M:%S').replace(tzinfo=timezone.utc)
+        assert row_cells['date'] == created.astimezone().strftime('%d %b %Y %H:%M'), row_cells
+        assert row_cells['type'] == commands.catalog['listType'][action['type']], row_cells
+        assert row_cells['status'] == commands.catalog['status'][str(action['status'])], row_cells
+        assert row_cells['requester'] == action.get('requester', commands.catalog['display']['unset']), row_cells
+        assert len(row_cells['paths']) <= 80 and len(row_cells['reason']) <= 40, row_cells
+
+    assert shown_rows[3]['paths'].endswith('/odd\\tname\\nwith breaks.txt'), shown_rows[3]
+    move_cells = shown_rows[4]
+    whole_paths = completed_move['source'] + arrow + completed_move['destination']
+    shown_source, _, shown_destination = move_cells['paths'].partition(arrow)
+    assert arrow in move_cells['paths'] and len(whole_paths) > 80 and move_cells['paths'] != whole_paths, move_cells
+    for shown_path, path in ((shown_source, completed_move['source']), (shown_destination, completed_move['destination'])):
+        kept_start, _, kept_end = shown_path.partition(ellipsis)
+        assert path.startswith(kept_start) and path.endswith(kept_end) and kept_end.endswith(Path(path).name), move_cells
+    assert move_cells['reason'].endswith(ellipsis) and long_reason.startswith(move_cells['reason'].removesuffix(ellipsis)), move_cells
+    assert len(move_cells['reason']) == 40, move_cells
+    assert shown_rows[0]['paths'].endswith('/held document.txt') and shown_rows[0]['reason'] == 'Remove the held document', shown_rows[0]
+    assert shown_rows[1]['paths'].endswith('moved document.txt') and arrow in shown_rows[1]['paths'], shown_rows[1]
+
+    listed(every_action, 8, '--limit', '0')
+    listed([pending_delete, pending_move, *later_deletes[1:]], 8, '--limit', '4')
+    listed([pending_delete, pending_move, later_deletes[2]], 8, '--limit', '3')
+    listed([pending_delete, pending_move], 8, '--limit', '2')
+    listed([pending_move], 8, '--limit', '1')
+    listed(later_deletes[1:], 6, '--status', 'completed', '--limit', '2')
+    listed([pending_move], 2, '--status', 'pending', '--limit', '1')
+    assert terminal_output(commands, 'list').splitlines() == text_output(commands, 'list').stdout.splitlines()
+    print('PASS: the text list shows one line for each action, pending actions first and then the most recent')
+
+
+def list_limits(shared_commands):
+    # Kind: permanent. A list counts every match, shows the newest up to its limit, and keeps the JSON array whole.
+    commands = new_home(shared_commands, 'list-limits')
+    commands.configure([])
+    delete_ids, delete_sources, move_ids, move_destinations = [], {}, [], []
+    for index in range(47):
+        source = commands.source(f'deleted-{index:02}.txt')
+        delete_ids.append(commands.run('delete', str(source), 'Remove document')['id'])
+        delete_sources[delete_ids[-1]] = source
+        move_destinations.append(commands.directory / f'moved-{index:02}.txt')
+        move_ids.append(commands.run('move', str(commands.source(f'moving-{index:02}.txt')), str(move_destinations[-1]), 'Relocate document')['id'])
+    assert max(move_ids) > max(delete_ids)
+    newest_first = delete_ids[::-1]
+
+    def assert_shown(list_process, shown_ids, match_count):
+        """Check that the text names the files of exactly these deletes, and that it counts the matches it leaves out."""
+        listed_ids = {delete_id for delete_id, source in delete_sources.items() if source.name in list_process.stdout}
+        assert listed_ids == set(shown_ids), (listed_ids, shown_ids, list_process.stdout)
+        omitted_text = commands.catalog['list']['omitted'] % (len(shown_ids), match_count)
+        if len(shown_ids) < match_count:
+            assert list_process.stdout.rstrip('\n').endswith('\n' + omitted_text), list_process.stdout
+        else:
+            assert commands.catalog['list']['omitted'].split('%d')[0] not in list_process.stdout, list_process.stdout
+
+    assert_shown(text_output(commands, 'list', '--type', 'delete'), newest_first[:20], 47)
+    assert commands.catalog['list']['omitted'] % (20, 94) in text_output(commands, 'list').stdout
+    assert_shown(text_output(commands, 'list', '--type', 'delete', '--limit', '5'), newest_first[:5], 47)
+    assert_shown(text_output(commands, 'list', '--limit', '0', '--type', 'delete'), newest_first, 47)
+    write_settings(commands, [], 'list-limit = 3\n')
+    assert_shown(text_output(commands, 'list', '--type', 'delete'), newest_first[:3], 47)
+    assert_shown(text_output(commands, 'list', '--type', 'delete', '--limit', '5'), newest_first[:5], 47)
+    restored_ids = [commands.run('restore', str(delete_id))['id'] for delete_id in delete_ids[:5]]
+    for delete_id in restored_ids:
+        delete_sources[delete_id] = Path(commands.run('view', str(delete_id))['source'])
+    exact = text_output(commands, 'list', '--status', 'restored', '--type', 'delete', '--limit', '5')
+    assert_shown(exact, restored_ids[::-1], 5)
+    assert [action['id'] for action in commands.run('list', '--type', 'delete')] == delete_ids
+    assert [action['id'] for action in commands.run('list', '--type', 'delete', '--limit', '0')] == delete_ids
+    assert [action['id'] for action in commands.run('list', '--type', 'delete', '--limit', '5')] == newest_first[:5]
+    assert commands.run('list', '--status', 'denied') == []
+    assert text_output(commands, 'list', '--status', 'denied').stdout
+    assert [action['id'] for action in commands.run('list', '--type', 'delete', '--limit', '010')] == newest_first[:10]
+    for limit_arguments in (['--limit', 'many'], ['--limit', '-1'], ['--limit=-1'], ['--limit', '1.5'], ['--limit', '0x10'],
+                            ['--limit', '99999999999999999999'], ['--limit', ''], ['--limit']):
+        refused = text_output(commands, 'list', *limit_arguments, exit_code=1)
+        assert refused.stdout == '' and refused.stderr, refused
+        refused = commands.invoke('list', *limit_arguments, exit_code=1)
+        assert refused.stdout == '' and json.loads(refused.stderr)['error'], refused
+    for json_flag in ('--json', '-j'):
+        refused = text_output(commands, 'list', '--limit', 'many', json_flag, exit_code=1)
+        assert refused.stdout == '' and refused.stderr.strip() and not refused.stderr.lstrip().startswith('{'), refused
+        refused = text_output(commands, 'list', '--limit', '-1', json_flag, exit_code=1)
+        assert refused.stdout == '' and json.loads(refused.stderr)['error'], refused
+    for destination in move_destinations[:5]:
+        destination.rename(destination.with_suffix('.kept'))
+    removed = commands.run('cleanup', '--orphans')['removed']
+    assert set(move_ids[:5]) <= set(removed) and len(removed) > 3, removed
+    print('PASS: list counts every match, shows the newest up to its limit, and cleanup reaches past that limit')
+
+
+def preference_settings(shared_commands):
+    # Kind: permanent. Both preferences have embedded defaults, load from earlier files, apply, and report bad values.
+    commands = new_home(shared_commands, 'preferences')
+    default_document = tomllib.loads(text_output(commands, 'config', '--default').stdout)
+    assert default_document['list-limit'] == 20 and default_document['cli-no-notify'] is False, default_document
+    default_settings = commands.run('config', '--default')
+    assert default_settings['listLimit'] == 20 and default_settings['cliNoNotify'] is False, default_settings
+    text_output(commands, 'config', '--setup')
+    settings = commands.directory / '.saferm' / 'config.toml'
+    installed = tomllib.loads(settings.read_text())
+    assert installed['list-limit'] == 20 and installed['cli-no-notify'] is False, installed
+    earlier_document = ('trash-path = ' + json.dumps(str(commands.directory / 'trash'))
+                        + '\nretain-period = 30\nrequire-review = []\n')
+    settings.write_text(earlier_document)
+    configuration = commands.run('config')
+    assert configuration['listLimit'] == 20 and configuration['cliNoNotify'] is False, configuration
+    assert 'invalidListLimit' not in configuration and 'invalidCliNoNotify' not in configuration, configuration
+    assert settings.read_text() == earlier_document
+    for index in range(7):
+        commands.run('delete', str(commands.source(f'listed-{index}.txt')), 'Remove document')
+
+    def listed_count():
+        """Return how many of the seven deleted files the text list names, and the text."""
+        listed = text_output(commands, 'list').stdout
+        return sum(f'listed-{index}.txt' in listed for index in range(7)), listed
+
+    assert listed_count()[0] == 7
+    settings.write_text(earlier_document + 'list-limit = 5\ncli-no-notify = true\n')
+    shown_count, limited = listed_count()
+    assert shown_count == 5 and limited.rstrip('\n').endswith('\n' + commands.catalog['list']['omitted'] % (5, 7)), limited
+    configuration = commands.run('config')
+    assert configuration['listLimit'] == 5 and configuration['cliNoNotify'] is True, configuration
+    settings.write_text(earlier_document + 'list-limit = 0\n')
+    assert listed_count()[0] == 7
+    settings.write_text(earlier_document + 'list-limit = -2\ncli-no-notify = true\n')
+    configuration = commands.run('config')
+    assert configuration['listLimit'] == 20 and configuration['invalidListLimit'] == '-2', configuration
+    assert configuration['cliNoNotify'] is True and 'invalidCliNoNotify' not in configuration, configuration
+    assert_invalid_value_shown(commands, '-2')
+    assert listed_count()[0] == 7
+    settings.write_text(earlier_document + 'list-limit = ""\ncli-no-notify = ""\n')
+    configuration = commands.run('config')
+    assert configuration['listLimit'] == 20 and configuration['cliNoNotify'] is False, configuration
+    assert configuration['invalidListLimit'] == configuration['invalidCliNoNotify'] == '""', configuration
+    assert_invalid_value_shown(commands, '""')
+    print('PASS: list-limit and cli-no-notify default, load from earlier files, apply, and report unusable values')
+
+
+def directory_moves(shared_commands):
+    # Kind: permanent. A file moved to a directory lands inside it, and that recorded path serves every later step.
+    commands = new_home(shared_commands, 'directory-moves')
+    commands.configure([])
+    folder = commands.directory / 'shulem'
+    deep_file = place(commands, 'shulem/deep/zzz.txt')
+    document = commands.source('doc.txt')
+    neighbor = place(commands, 'shulem/neighbor.txt')
+    for source, destination, recorded in ((deep_file, str(folder) + os.sep, folder / 'zzz.txt'), (document, str(folder), folder / 'doc.txt')):
+        moved = commands.run('move', str(source), destination, 'Collect document')
+        assert moved['status'] == 1 and moved['destination'] == str(recorded), moved
+        assert recorded.read_bytes() == commands.document.read_bytes() and not source.exists()
+        restored = commands.run('restore', str(moved['id']))
+        assert restored['status'] == 4 and source.read_bytes() == commands.document.read_bytes() and not recorded.exists()
+    occupant = folder / 'doc.txt'
+    occupant.write_bytes(occupant_bytes())
+    declined = commands.invoke('move', str(document), str(folder), 'Replace one document', answer='n\n', exit_code=1)
+    assert json.loads(declined.stderr)['path'] == str(occupant), declined.stderr
+    assert occupant.read_bytes() == occupant_bytes() and document.exists()
+    moved, deleted = commands.run('move', '--force', str(document), str(folder), 'Replace one document')['actions']
+    assert moved['destination'] == deleted['source'] == str(occupant) and moved['status'] == deleted['status'] == 1
+    assert occupant.read_bytes() == commands.document.read_bytes()
+    assert (commands.directory / 'trash' / deleted['trashID']).read_bytes() == occupant_bytes()
+    assert neighbor.read_bytes() == commands.document.read_bytes() and deep_file.exists()
+    protected = commands.source('protected.txt')
+    commands.configure([str(protected)])
+    pending = commands.run('move', str(protected), str(folder), 'Collect protected document', exit_code=1)
+    assert pending['status'] == 2 and pending['destination'] == str(folder / 'protected.txt') and protected.exists(), pending
+    approved = commands.run('dispose', str(pending['id']), 'approve')
+    assert approved['status'] == 1 and (folder / 'protected.txt').read_bytes() == commands.document.read_bytes()
+    assert commands.run('restore', str(pending['id']))['status'] == 4 and protected.exists()
+    commands.configure([])
+    previous_history = commands.run('list')
+    for source, destination in ((deep_file, deep_file.parent), (folder, deep_file.parent)):
+        refused = text_output(commands, 'move', str(source), str(destination), 'Move onto itself', exit_code=1)
+        assert refused.stdout == '' and commands.catalog['error']['fileOverlap'] in refused.stderr, refused
+    assert commands.run('list') == previous_history and deep_file.read_bytes() == commands.document.read_bytes()
+    print('PASS: a file moved to a directory lands inside it; collisions, approval, and restore use that path')
+
+
+def same_file_moves(shared_commands):
+    # Kind: permanent. A move between two names of one file is refused before any question and changes nothing.
+    commands = new_home(shared_commands, 'same-file-moves')
+    commands.configure([])
+    original = commands.source('Quarterly.txt')
+    alias = commands.directory / 'alias.txt'
+    os.link(original, alias)
+    other_names = [alias]
+    respelled = commands.directory / 'quarterly.txt'
+    if respelled.exists():
+        other_names.append(respelled)
+    previous_history = commands.run('list')
+    for other_name in other_names:
+        for arguments, answer in ((['move', str(original), str(other_name), 'Rename document'], 'y\n'),
+                                  (['move', '--force', str(original), str(other_name), 'Rename document'], '')):
+            refused = text_output(commands, *arguments, answer=answer, exit_code=1)
+            assert refused.stdout == '' and refused.stderr.count('\n') == 1, refused
+            assert commands.catalog['error']['fileOverlap'] in refused.stderr, refused
+    assert commands.run('list') == previous_history
+    assert original.read_bytes() == alias.read_bytes() == commands.document.read_bytes()
+    assert 'Quarterly.txt' in os.listdir(commands.directory) and not (commands.directory / 'trash').exists()
+
+    projects = commands.directory / 'Projects'
+    kept = projects / 'child' / 'kept document'
+    kept.parent.mkdir(parents=True)
+    kept.write_bytes(commands.document.read_bytes())
+    respelled_projects = commands.directory / 'projects'
+    if respelled_projects.exists():
+        for arguments, answer in ((['move', str(projects), str(respelled_projects / 'child'), 'Nest folder'], 'y\n'),
+                                  (['move', '--force', str(projects), str(respelled_projects / 'child'), 'Nest folder'], '')):
+            refused = text_output(commands, *arguments, answer=answer, exit_code=1)
+            assert refused.stdout == '' and commands.catalog['error']['fileOverlap'] in refused.stderr, refused
+        assert commands.run('list') == previous_history and kept.read_bytes() == commands.document.read_bytes()
+        assert 'Projects' in os.listdir(commands.directory) and not (commands.directory / 'trash').exists()
+    print('PASS: a move between two names of one file changes nothing (' + str(len(other_names)) + ' other names), and a folder is '
+          + ('not moved into its own child under another spelling' if respelled_projects.exists() else 'spelled one way on this volume'))
+
+
+def replacement_consent(shared_commands):
+    # Kind: permanent. An occupied move asks once; yes and force give the same four reviewed results.
+    commands = new_home(shared_commands, 'replacement-consent')
+    commands.configure([])
+    source, free_destination = commands.source('free-source'), commands.directory / 'free-destination'
+    unasked = text_output(commands, 'move', str(source), str(free_destination), 'Relocate document')
+    assert unasked.stderr == '' and free_destination.exists()
+    source, destination = commands.source('asked-source'), commands.directory / 'asked-destination'
+    destination.write_bytes(occupant_bytes())
+    previous_history = commands.run('list')
+    for answer in ('n\n', '\n', ''):
+        declined = text_output(commands, 'move', str(source), str(destination), 'Replace document', answer=answer, exit_code=1)
+        assert declined.stdout.strip() == commands.catalog['notice']['canceled'], declined
+        assert declined.stderr.count('\n') == 1 and str(destination) in declined.stderr, declined
+        assert declined.stderr.rstrip().endswith(commands.catalog['prompt']['defaultNoHint']), declined
+        declined = commands.invoke('move', str(source), str(destination), 'Replace document', answer=answer, exit_code=1)
+        assert json.loads(declined.stdout)['notice'] == commands.catalog['notice']['canceled']
+        assert json.loads(declined.stderr)['defaultYes'] is False
+        assert commands.run('list') == previous_history
+        assert source.read_bytes() == commands.document.read_bytes() and destination.read_bytes() == occupant_bytes()
+    outcomes = {}
+    for forced in (False, True):
+        for source_review, occupant_review in ((False, False), (True, False), (False, True), (True, True)):
+            name = f'consent-{forced}-{source_review}-{occupant_review}'
+            source, destination = commands.source(name + '-source'), commands.directory / (name + '-destination')
+            destination.write_bytes(occupant_bytes())
+            commands.configure(([str(source)] if source_review else []) + ([str(destination)] if occupant_review else []))
+            arguments = ['move'] + (['--force'] if forced else []) + [str(source), str(destination), 'Replace document']
+            finished = not source_review and not occupant_review
+            process = commands.invoke(*arguments, answer='' if forced else 'y\n', exit_code=0 if finished else 1)
+            assert (process.stderr == '') == forced and (forced or json.loads(process.stderr)['path'] == str(destination))
+            moved, deleted = json.loads(process.stdout)['actions']
+            assert moved['type'] == 'move' and deleted['type'] == 'delete' and moved['blockerID'] == deleted['id'] > moved['id']
+            assert bool(moved.get('reviewRule')) == source_review and bool(deleted.get('reviewRule')) == occupant_review
+            assert deleted['status'] == (2 if occupant_review else 1) and moved['status'] == (1 if finished else 2)
+            trash_item = commands.directory / 'trash' / deleted['trashID']
+            if occupant_review:
+                assert destination.read_bytes() == occupant_bytes() and not trash_item.exists()
+            else:
+                assert trash_item.read_bytes() == occupant_bytes()
+            if finished:
+                assert destination.read_bytes() == commands.document.read_bytes() and not source.exists()
+            else:
+                assert source.read_bytes() == commands.document.read_bytes()
+                assert occupant_review or not destination.exists()
+            outcomes[(forced, source_review, occupant_review)] = (source, destination, moved, deleted)
+            for forced_statuses in ([(moved['status'], deleted['status'])],):
+                outcomes.setdefault(('statuses', source_review, occupant_review), forced_statuses[0])
+                assert outcomes[('statuses', source_review, occupant_review)] == forced_statuses[0]
+
+    commands.configure([])
+    source, destination, moved, deleted = outcomes[(False, False, True)]
+    approved = commands.run('dispose', str(deleted['id']), 'approve')
+    assert {action['id']: action['status'] for action in approved['actions']} == {moved['id']: 1, deleted['id']: 1}, approved
+    assert destination.read_bytes() == commands.document.read_bytes() and not source.exists()
+    source, destination, moved, deleted = outcomes[(True, False, True)]
+    denied = commands.run('dispose', str(deleted['id']), 'deny')
+    assert {action['id']: action['status'] for action in denied['actions']} == {moved['id']: 3, deleted['id']: 3}, denied
+    assert source.read_bytes() == commands.document.read_bytes() and destination.read_bytes() == occupant_bytes()
+    source, destination, moved, deleted = outcomes[(False, True, True)]
+    commands.configure([str(source)])
+    blocker_alone = commands.run('dispose', str(deleted['id']), 'approve')
+    assert blocker_alone['status'] == 1 and blocker_alone['id'] == deleted['id'], blocker_alone
+    assert commands.run('view', str(moved['id']))['status'] == 2 and source.exists() and not destination.exists()
+    assert commands.run('dispose', str(moved['id']), 'approve')['status'] == 1 and destination.read_bytes() == commands.document.read_bytes()
+    source, destination, moved, deleted = outcomes[(True, True, False)]
+    fresh_occupant = (Path(__file__).resolve().parents[1] / 'go.mod').read_bytes()
+    destination.write_bytes(fresh_occupant)
+    refused = commands.invoke('dispose', str(moved['id']), 'approve', exit_code=1)
+    assert commands.catalog['error']['fileExists'] in refused.stderr and destination.read_bytes() == fresh_occupant
+    assert commands.run('view', str(moved['id']))['status'] == 2 and source.read_bytes() == commands.document.read_bytes()
+    print('PASS: an occupied move asks once; yes and force give the same reviewed results and exit statuses')
+
+
+def approved_items(shared_commands):
+    # Kind: permanent. A yes answer and an approval apply only to the unchanged item of the request.
+    commands = new_home(shared_commands, 'approved-items')
+    edited, unchanged = commands.source('edited document'), commands.source('unchanged document')
+    commands.configure([str(edited), str(unchanged)])
+    pending_edited, pending_unchanged = (commands.run('delete', str(path), 'Request removal', exit_code=1) for path in (edited, unchanged))
+    assert pending_edited['status'] == pending_unchanged['status'] == 2
+    edited_bytes = commands.document.read_bytes() + b'\nA line added after the request.\n'
+    edited.write_bytes(edited_bytes)
+    refused = text_output(commands, 'dispose', str(pending_edited['id']), 'approve', exit_code=1)
+    assert commands.catalog['error']['fileChanged'] in refused.stderr and str(edited) in refused.stderr, refused
+    refused = commands.invoke('dispose', str(pending_edited['id']), 'approve', exit_code=1)
+    assert commands.catalog['error']['fileChanged'] in json.loads(refused.stderr)['error'], refused
+    assert commands.run('view', str(pending_edited['id']))['status'] == 2 and edited.read_bytes() == edited_bytes
+    assert not (commands.directory / 'trash' / pending_edited['trashID']).exists()
+    assert commands.run('dispose', str(pending_unchanged['id']), 'approve')['status'] == 1 and not unchanged.exists()
+    assert commands.run('dispose', str(pending_edited['id']), 'deny')['status'] == 3 and edited.read_bytes() == edited_bytes
+
+    waiting_source, released_occupant = commands.source('waiting document'), commands.directory / 'released occupant'
+    released_occupant.write_bytes(occupant_bytes())
+    commands.configure([str(released_occupant)])
+    waiting_move, released_delete = commands.run('move', '--force', str(waiting_source), str(released_occupant), 'Replace document', exit_code=1)['actions']
+    assert waiting_move['status'] == released_delete['status'] == 2 and not waiting_move.get('reviewRule')
+    replaced_source = replace_with_copy(commands, waiting_source)
+    partly_done = commands.invoke('dispose', str(released_delete['id']), 'approve', exit_code=1)
+    assert commands.catalog['error']['fileChanged'] in json.loads(partly_done.stderr)['error'] and str(waiting_source) in partly_done.stderr
+    assert {action['id']: action['status'] for action in json.loads(partly_done.stdout)['actions']} == {released_delete['id']: 1, waiting_move['id']: 2}
+    assert waiting_source.stat().st_ino == replaced_source and not released_occupant.exists()
+    assert (commands.directory / 'trash' / released_delete['trashID']).read_bytes() == occupant_bytes()
+    refused = commands.invoke('dispose', str(waiting_move['id']), 'approve', exit_code=1)
+    assert commands.catalog['error']['fileChanged'] in refused.stderr and commands.run('view', str(waiting_move['id']))['status'] == 2
+
+    commands.configure([])
+    for later_item in ('separate copy', 'empty folder', 'nothing'):
+        for json_flag in ([], ['--json']):
+            source, destination = commands.source('answered-source'), commands.directory / 'answered-destination'
+            destination.write_bytes(occupant_bytes())
+            previous_history = commands.run('list')
+            process = subprocess.Popen([commands.binary, 'move', *json_flag, str(source), str(destination), 'Replace document'], env=commands.environment,
+                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            question, later_error_characters = read_question(process, bool(json_flag))
+            if later_item == 'separate copy':
+                second_occupant = replace_with_copy(commands, destination)
+            else:
+                destination.unlink()
+            if later_item == 'empty folder':
+                destination.mkdir()
+            process.stdin.write('y\n')
+            process.stdin.close()
+            assert process.wait(timeout=10) == 1, later_item
+            diagnostics = read_remainder(later_error_characters)
+            assert process.stdout.read() == '' and commands.catalog['error']['fileChanged'] in diagnostics, (later_item, diagnostics)
+            assert source.read_bytes() == commands.document.read_bytes() and commands.run('list') == previous_history, later_item
+            if later_item == 'separate copy':
+                assert destination.stat().st_ino == second_occupant and destination.read_bytes() == occupant_bytes()
+                destination.unlink()
+            elif later_item == 'empty folder':
+                assert destination.is_dir() and not any(destination.iterdir())
+                destination.rmdir()
+            else:
+                assert not destination.exists()
+            if json_flag:
+                assert set(json.loads(question)) == {'prompt', 'path', 'defaultYes'} and json.loads(question)['path'] == str(destination), question
+            source.unlink()
+    print('PASS: a changed item refuses its approval, and a yes answer does not cover an item that replaced the one in the question or a free path')
+
+
+def replace_with_copy(commands, path):
+    """Put a separate copy of the file at the path in its place, with the same bytes and modification time, and return the copy's file number."""
+    earlier = path.stat()
+    separate_copy = commands.directory / 'separate copy'
+    separate_copy.write_bytes(path.read_bytes())
+    os.utime(separate_copy, ns=(earlier.st_atime_ns, earlier.st_mtime_ns))
+    copy_number = separate_copy.stat().st_ino
+    os.replace(separate_copy, path)
+    replaced = path.stat()
+    assert replaced.st_ino == copy_number != earlier.st_ino and replaced.st_size == earlier.st_size and replaced.st_mtime_ns == earlier.st_mtime_ns
+    return copy_number
+
+
+def restore_replacement(shared_commands):
+    # Kind: permanent. A restore to an occupied path asks, preserves the occupant, and waits for a protected one.
+    commands = new_home(shared_commands, 'restore-replacement')
+    for forced in (False, True):
+        consent = ['--force'] if forced else []
+        answer = '' if forced else 'y\n'
+        commands.configure([])
+        source = commands.source(f'restore-{forced}-plain')
+        original = commands.run('delete', str(source), 'Retain original document')
+        source.write_bytes(occupant_bytes())
+        previous_history = commands.run('list')
+        for declined_answer in ('n\n', '\n', ''):
+            declined = text_output(commands, 'restore', str(original['id']), answer=declined_answer, exit_code=1)
+            assert declined.stdout.strip() == commands.catalog['notice']['canceled'] and str(source) in declined.stderr, declined
+            assert commands.run('list') == previous_history and source.read_bytes() == occupant_bytes()
+            assert (commands.directory / 'trash' / original['trashID']).read_bytes() == commands.document.read_bytes()
+        saved_occupant, restored = commands.run('restore', *consent, str(original['id']), answer=answer)['actions']
+        assert saved_occupant['type'] == 'delete' and saved_occupant['status'] == 1 and restored['id'] == original['id'] and restored['status'] == 4
+        assert source.read_bytes() == commands.document.read_bytes()
+        assert (commands.directory / 'trash' / saved_occupant['trashID']).read_bytes() == occupant_bytes()
+        assert not (commands.directory / 'trash' / original['trashID']).exists()
+
+        for decision in ('approve', 'deny'):
+            commands.configure([])
+            source = commands.source(f'restore-{forced}-{decision}')
+            original = commands.run('delete', str(source), 'Retain original document')
+            source.write_bytes(occupant_bytes())
+            commands.configure([str(source)])
+            blocked = commands.invoke('restore', *consent, str(original['id']), answer=answer, exit_code=1)
+            pending_delete = commands.printed_json(blocked)
+            assert pending_delete['type'] == 'delete' and pending_delete['status'] == 2, pending_delete
+            assert pending_delete['reviewRule'] == pending_delete['source'] == str(source), pending_delete
+            written = json_documents(blocked.stderr)
+            assert len(written) == (1 if forced else 2) and written[-1] == {'error': restore_pending_text(commands, pending_delete)}, blocked.stderr
+            assert forced or written[0]['path'] == str(source), blocked.stderr
+            assert commands.run('view', str(original['id'])) == original and source.read_bytes() == occupant_bytes()
+            assert (commands.directory / 'trash' / original['trashID']).read_bytes() == commands.document.read_bytes()
+            blocked_text = text_output(commands, 'restore', '--force', str(original['id']), exit_code=1)
+            second_pending = commands.run('list', '--status', 'pending')[-1]
+            assert blocked_text.stderr == restore_pending_text(commands, second_pending) + '\n', blocked_text
+            assert str(second_pending['id']) in blocked_text.stdout.split() or str(second_pending['id']) + ':' in blocked_text.stdout.split()
+            commands.run('dispose', str(second_pending['id']), 'deny')
+            decided = commands.run('dispose', str(pending_delete['id']), decision)
+            assert commands.run('view', str(original['id'])) == original
+            if decision == 'approve':
+                assert decided['status'] == 1 and not source.exists()
+                assert (commands.directory / 'trash' / pending_delete['trashID']).read_bytes() == occupant_bytes()
+                assert commands.run('restore', str(original['id']))['status'] == 4
+                assert source.read_bytes() == commands.document.read_bytes()
+            else:
+                assert decided['status'] == 3 and source.read_bytes() == occupant_bytes()
+                commands.invoke('restore', '--force', str(original['id']), exit_code=1)
+                assert source.read_bytes() == occupant_bytes()
+
+    commands.configure([])
+    parent = commands.directory / 'restore-failed-folder'
+    parent.mkdir()
+    source = parent / 'restore-failed'
+    source.write_bytes(commands.document.read_bytes())
+    original = commands.run('delete', str(source), 'Retain original document')
+    parent.rename(commands.directory / 'restore-failed-folder set aside')
+    failed = commands.invoke('restore', str(original['id']), exit_code=1)
+    assert commands.catalog['error']['fileTransfer'] in failed.stderr and commands.run('view', str(original['id']))['status'] == 6, failed
+    parent.mkdir()
+    source.write_bytes(occupant_bytes())
+    previous_history = commands.run('list')
+    for arguments, answer in ((['restore', str(original['id'])], 'y\n'), (['restore', '--force', str(original['id'])], '')):
+        refused = text_output(commands, *arguments, answer=answer, exit_code=1)
+        assert refused.stdout == '' and commands.catalog['error']['actionAmbiguous'] in refused.stderr, refused
+        assert refused.stderr.count('\n') == 1 and commands.run('list') == previous_history
+        assert source.read_bytes() == occupant_bytes()
+        assert (commands.directory / 'trash' / original['trashID']).read_bytes() == commands.document.read_bytes()
+    print('PASS: restore asks before replacing, preserves the occupant, and waits for a protected one')
+
+
+def unsaved_replacement(shared_commands):
+    # Kind: permanent. When the pair cannot be saved, the text result shows where the occupant is kept.
+    commands = new_home(shared_commands, 'unsaved-replacement')
+    commands.configure([])
+    source, destination = commands.source('unsaved-source'), commands.directory / 'unsaved-destination'
+    destination.write_bytes(occupant_bytes())
+    commands.run('list')
+    database_path = commands.directory / '.saferm' / 'saferm.sqlite'
+    with sqlite3.connect(database_path) as database:
+        database.execute("CREATE TRIGGER reject_pair BEFORE INSERT ON actions BEGIN SELECT RAISE(FAIL,'pair recording rejected'); END")
+    failed = text_output(commands, 'move', '--force', str(source), str(destination), 'Replace document', exit_code=1)
+    kept_items = list((commands.directory / 'trash').iterdir())
+    assert len(kept_items) == 1 and kept_items[0].read_bytes() == occupant_bytes()
+    for shown_value in (str(destination), kept_items[0].name, str(commands.directory / 'trash')):
+        assert shown_value in failed.stdout, (shown_value, failed.stdout)
+    assert commands.catalog['error']['databaseResult'] in failed.stderr and str(destination) in failed.stderr
+    assert source.read_bytes() == commands.document.read_bytes() and not destination.exists()
+    print('PASS: an unsaved replacement shows where the occupant is kept')
+
+
+def command_results(shared_commands):
+    # Kind: permanent. The exit status says whether the requested command finished, in text and in JSON.
+    commands = new_home(shared_commands, 'command-results')
+    protected, plain = commands.source('protected document'), commands.source('plain document')
+    commands.configure([str(protected)])
+    pending_process = commands.invoke('delete', str(protected), 'Request removal', exit_code=1)
+    assert pending_process.stderr == ''
+    pending_id = json.loads(pending_process.stdout)['actions'][0]['id']
+    assert commands.run('view', str(pending_id))['status'] == 2 and protected.exists()
+    assert [action['id'] for action in commands.run('list', '--status', 'pending')] == [pending_id]
+    assert text_output(commands, 'view', str(pending_id)).stdout and text_output(commands, 'list', '--status', 'pending').stdout
+    pending_text = text_output(commands, 'delete', str(protected), 'Request removal again', exit_code=1)
+    second_pending_id = commands.run('list', '--status', 'pending')[-1]['id']
+    assert pending_text.stderr == '' and str(protected) in pending_text.stdout and second_pending_id != pending_id
+    restore_pending = text_output(commands, 'restore', str(pending_id), exit_code=1)
+    pending_guidance = (commands.catalog['error']['actionPendingDetail']
+                        .replace('%w', commands.catalog['error']['actionPending']).replace('%d', str(pending_id)))
+    assert restore_pending.stdout == '' and restore_pending.stderr == pending_guidance + '\n', restore_pending
+    assert json.loads(commands.invoke('restore', str(pending_id), exit_code=1).stderr) == {'error': pending_guidance}
+    missing = text_output(commands, 'restore', '999999', exit_code=1)
+    assert commands.catalog['error']['actionMissing'] in missing.stderr and '999999' in missing.stderr
+    assert commands.catalog['error']['actionPending'] not in missing.stderr
+    assert commands.run('dispose', str(pending_id), 'deny')['status'] == 3
+    assert text_output(commands, 'dispose', str(second_pending_id), 'deny').stderr == '' and protected.exists()
+    assert commands.run('delete', str(plain), 'Remove document')['status'] == 1
+    assert text_output(commands, 'delete', str(commands.source('second plain document')), 'Remove document').stderr == ''
+
+    commands.configure([])
+    purged = [commands.run('delete', str(commands.source(f'purged-{index}')), 'Remove document') for index in range(2)]
+    kept_move = commands.run('move', str(commands.source('kept-moving')), str(commands.directory / 'kept-moved'), 'Relocate document')
+    mixed = commands.run('purge', str(purged[0]['id']), str(kept_move['id']), '999999', exit_code=1)
+    assert [(action['id'], action['status']) for action in mixed['actions']] == [(purged[0]['id'], 5)] and len(mixed['problems']) == 2, mixed
+    assert str(kept_move['id']) in mixed['problems'][0] and '999999' in mixed['problems'][1], mixed
+    mixed_text = text_output(commands, 'purge', str(purged[1]['id']), str(kept_move['id']), '999999', exit_code=1)
+    assert mixed_text.stderr == commands.catalog['error']['batchPartial'] + '\n', mixed_text
+    assert sum(problem in mixed_text.stdout.splitlines() for problem in mixed['problems']) == 2, mixed_text
+    assert commands.run('view', str(purged[1]['id']))['status'] == 5 and (commands.directory / 'kept-moved').exists()
+
+    empty_commands = new_home(shared_commands, 'empty-results')
+    assert text_output(empty_commands, 'list').stdout and empty_commands.run('list') == []
+    assert empty_commands.run('cleanup').get('removed', []) == [] and text_output(empty_commands, 'cleanup').stdout
+    text_output(empty_commands, 'config', '--setup')
+    settings = empty_commands.directory / '.saferm' / 'config.toml'
+    settings.write_text('retain-period = 12\n')
+    assert text_output(empty_commands, 'config', '--setup').stdout and empty_commands.invoke('config', '--setup')
+    for arguments in (['config', '--setup', '--reset'], ['config', '--json', '--setup', '--reset']):
+        for answer in ('n\n', ''):
+            declined = text_output(empty_commands, *arguments, answer=answer, exit_code=1)
+            assert commands.catalog['notice']['canceled'] in declined.stdout and settings.read_text() == 'retain-period = 12\n'
+    text_output(empty_commands, 'config', '--setup', '--reset', answer='\n')
+    assert tomllib.loads(settings.read_text())['retain-period'] != 12
+
+    for occupant in ('directory', 'dangling link'):
+        setup_commands = new_home(shared_commands, 'setup-' + occupant.replace(' ', '-'))
+        settings = setup_commands.directory / '.saferm' / 'config.toml'
+        settings.parent.mkdir()
+        if occupant == 'directory':
+            settings.mkdir()
+        else:
+            settings.symlink_to(setup_commands.directory / 'absent.toml')
+        for arguments in (['config', '--setup'], ['config', '--json', '--setup']):
+            refused = text_output(setup_commands, *arguments, exit_code=1)
+            assert refused.stdout == '' and commands.catalog['error']['configRead'] in refused.stderr, refused
+        assert settings.is_symlink() if occupant == 'dangling link' else settings.is_dir()
+
+    literal_folder = commands.directory / 'folder with spaces'
+    literal_folder.mkdir()
+    missing_path = literal_folder / 'back\\slash and space.txt'
+    refused = text_output(commands, 'delete', str(missing_path), 'Remove document', exit_code=1)
+    assert '"' + str(missing_path) + '"' in refused.stderr and '\\\\' not in refused.stderr, refused.stderr
+    assert refused.stderr.count(str(missing_path)) == 1 and commands.catalog['error']['fileInspect'] in refused.stderr, refused.stderr
+    refused = commands.invoke('delete', str(missing_path), 'Remove document', exit_code=1)
+    decoded_error = json.loads(refused.stderr)['error']
+    assert '"' + str(missing_path) + '"' in decoded_error and decoded_error.count(str(missing_path)) == 1, refused.stderr
+
+    held_folder = commands.directory / 'held folder'
+    held_folder.mkdir()
+    held_source = held_folder / 'held document'
+    held_source.write_bytes(commands.document.read_bytes())
+    held_mode = held_folder.stat().st_mode
+    if os.name == 'nt':
+        subprocess.run(['icacls', str(held_folder), '/deny', '*S-1-1-0:(DC)'], check=True, stdout=subprocess.DEVNULL)
+    else:
+        held_folder.chmod(0o500)
+    try:
+        held_failures = [text_output(commands, 'move', str(held_source), str(commands.directory / 'received document'), 'Relocate document', exit_code=1).stderr,
+                         json.loads(commands.invoke('move', str(held_source), str(commands.directory / 'received document'), 'Relocate document', exit_code=1).stderr)['error']]
+    finally:
+        if os.name == 'nt':
+            subprocess.run(['icacls', str(held_folder), '/remove:d', '*S-1-1-0'], check=True, stdout=subprocess.DEVNULL)
+        else:
+            held_folder.chmod(held_mode)
+    for held_failure in held_failures:
+        assert held_failure.count(commands.catalog['error']['fileTransfer']) == 1 and held_failure.count(str(held_source)) == 1, held_failure
+    assert held_source.read_bytes() == commands.document.read_bytes() and not (commands.directory / 'received document').exists()
+
+    failing_source = literal_folder / ('failing document.txt' if os.name == 'nt' else 'failing back\\slash document.txt')
+    failing_source.write_bytes(commands.document.read_bytes())
+    trash_parent = commands.directory / 'restricted-trash-parent'
+    trash_parent.mkdir()
+    (commands.directory / '.saferm' / 'config.toml').write_text('trash-path = ' + json.dumps(str(trash_parent / 'trash')) + '\n')
+    previous_mode = trash_parent.stat().st_mode
+    if os.name == 'nt':
+        subprocess.run(['icacls', str(trash_parent), '/deny', '*S-1-1-0:(AD)'], check=True, stdout=subprocess.DEVNULL)
+    else:
+        trash_parent.chmod(0o500)
+    try:
+        failed = commands.run('delete', str(failing_source), 'Remove document', exit_code=1)
+    finally:
+        if os.name == 'nt':
+            subprocess.run(['icacls', str(trash_parent), '/remove:d', '*S-1-1-0'], check=True, stdout=subprocess.DEVNULL)
+        else:
+            trash_parent.chmod(previous_mode)
+        commands.configure([])
+    assert failed['status'] == 6 and failing_source.read_bytes() == commands.document.read_bytes(), failed
+    with sqlite3.connect(commands.directory / '.saferm' / 'saferm.sqlite') as database:
+        recorded_failure = database.execute('SELECT failure FROM actions WHERE action_id=?', (failed['id'],)).fetchone()[0]
+    assert json.dumps(str(failing_source)) in recorded_failure and '\\\\' in recorded_failure, recorded_failure
+    for shown_failure in (commands.run('view', str(failed['id']))['failure'], text_output(commands, 'view', str(failed['id'])).stdout):
+        assert '"' + str(failing_source) + '"' in shown_failure and json.dumps(str(failing_source)) not in shown_failure, shown_failure
+    print('PASS: exit statuses, pending guidance, partial purge results, and literal paths in diagnostics')
+
+
+def notification_preference(shared_commands):
+    # Kind: permanent. cli-no-notify keeps pending actions saved by the command line from the notifier.
+    saved_records = []
+    for no_notify in (False, True):
+        commands = new_home(shared_commands, f'notification-{no_notify}')
+        commands.configure([])
+        files = {name: commands.source(name) for name in ('protected', 'moving', 'destination', 'original')}
+        original = commands.run('delete', str(files['original']), 'Retain original document')
+        files['original'].write_bytes(occupant_bytes())
+        write_settings(commands, files.values(), 'cli-no-notify = true\n' if no_notify else '')
+        with socket.socket() as listener:
+            listener.bind(('127.0.0.1', 0))
+            listener.listen()
+            address = '127.0.0.1:' + str(listener.getsockname()[1])
+            (commands.directory / '.saferm' / 'notifications.json').write_text(json.dumps({'address': address, 'token': 'test-token'}))
+            pending = commands.run('delete', '--requester', 'GUI', str(files['protected']), 'Request removal', exit_code=1)
+            assert_notifications(listener, [] if no_notify else [pending['id']])
+            moved, deleted = commands.run('move', '--force', str(files['moving']), str(files['destination']), 'Replace document', exit_code=1)['actions']
+            assert_notifications(listener, [] if no_notify else [deleted['id'], moved['id']])
+            blocked = commands.printed_json(commands.invoke('restore', '--force', str(original['id']), exit_code=1))
+            assert_notifications(listener, [] if no_notify else [blocked['id']])
+        saved_records.append([(action['type'], action['status'], Path(action['reviewRule']).name) for action in (pending, moved, deleted, blocked)])
+        assert all(action == commands.run('view', str(action['id'])) for action in (pending, moved, deleted, blocked))
+        assert all(path.exists() for path in files.values())
+    assert saved_records[0] == saved_records[1] and all(status == 2 for _, status, _ in saved_records[0]), saved_records
+    print('PASS: cli-no-notify keeps pending command-line actions from the notifier and changes nothing else')
+
+
+def help_options(shared_commands):
+    # Kind: permanent. Each help page lists the options that its command accepts.
+    commands = new_home(shared_commands, 'help-options')
+    for name, options in (('move', ('--force', '-f')), ('restore', ('--force', '-f')), ('list', ('--limit', '--type', '--status'))):
+        page = text_output(commands, 'help', name).stdout
+        assert all(option in page for option in options), (name, page)
+    template_text = (Path(__file__).resolve().parents[1] / 'cmd' / 'saferm' / 'templates' / 'appstrings.tmpl').read_text()
+    limit_text = template_text.split('{{define "flag.limit"}}')[1].split('{{end}}')[0].replace('`', '')
+    limit_lines = [page_line.strip() for page_line in text_output(commands, 'help', 'list').stdout.splitlines() if page_line.strip().startswith('--limit <count>')]
+    assert len(limit_lines) == 1 and limit_lines[0].removeprefix('--limit <count>').strip() == limit_text, limit_lines
+    assert str(commands.run('config', '--default')['listLimit']) in re.findall(r'[0-9]+', limit_text), limit_text
+    root_page = text_output(commands, 'help').stdout
+    assert all(shown in root_page for shown in ('version', '--version', '-v')), root_page
+    assert text_output(commands, 'help', 'version').stdout == text_output(commands, 'version', '--help').stdout != root_page
+    print('PASS: move and restore help list force, list help lists its limit and filters, and root help lists version')
+
+
 if __name__ == '__main__':
     commands = Commands(*sys.argv[1:])
     baseline(commands)
-    occupied_move_refusal(commands)
+    occupied_move_question(commands)
     completed_record(commands)
     request_push(commands)
     unreused_ids(commands)
@@ -1211,3 +2041,17 @@ if __name__ == '__main__':
     malformed_pattern(commands)
     action_lists(commands)
     execution_before_recording(commands)
+    root_command_line(commands)
+    version_forms(commands)
+    list_rows(commands)
+    list_limits(commands)
+    preference_settings(commands)
+    directory_moves(commands)
+    same_file_moves(commands)
+    replacement_consent(commands)
+    approved_items(commands)
+    restore_replacement(commands)
+    unsaved_replacement(commands)
+    command_results(commands)
+    notification_preference(commands)
+    help_options(commands)

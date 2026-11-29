@@ -1,0 +1,5 @@
+# Python packages for scripts/desktop-checks.py, for desktop cases in scripts/new-behavior.py,
+# and for scripts/readme-images.py.
+# The scripts need Python 3.11 or newer. After installing the packages, `python -m playwright install chromium`
+# fetches the browser that they drive into Playwright's per-user browser cache.
+playwright==1.65.2

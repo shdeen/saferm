@@ -1,22 +1,26 @@
 import { cleanup, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
-vi.mock('./bridge/operations', function mockBridge() {
+vi.mock('./bridge/operations', async function mockBridge() {
+  const models = await import('../bindings/github.com/shdeen/saferm/cmd/saferm-app/models');
   return {
+    Outcome: models.Outcome,
     getOperationPage: vi.fn().mockResolvedValue({ actions: [], total: 0, pending: 0 }),
     getOperationStatuses: vi.fn().mockResolvedValue({}),
+    locateOperation: vi.fn(),
     runOperation: vi.fn(),
-    chooseSourcePath: vi.fn(),
-    chooseDestinationPath: vi.fn(),
+    chooseFile: vi.fn(),
+    chooseDirectory: vi.fn(),
   };
 });
 
 vi.mock('./bridge/desktop', function mockDesktop() {
   return {
-    showError: vi.fn(),
-    showInformation: vi.fn(),
-    takeReview: vi.fn().mockResolvedValue(0),
+    takeReview: vi.fn().mockResolvedValue({ id: 0, decision: '', failure: '', result: {} }),
     onReview: vi.fn().mockReturnValue(function unsubscribe() {}),
+    onFailure: vi.fn().mockReturnValue(function unsubscribe() {}),
+    getVersion: vi.fn(),
+    openDocumentation: vi.fn(),
   };
 });
 

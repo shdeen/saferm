@@ -32,8 +32,9 @@ import (
 // Test layer: Hardening/adversarial.
 // Test kind: Permanent.
 // What is under test:
-// Missing paths, reasons, IDs, bad filters and decisions, conflicting config
-// options, and extra arguments return identifiable input errors without a database.
+// Missing paths, reasons, IDs, bad filters and decisions, a negative list
+// limit, conflicting config options, and extra arguments return identifiable
+// input errors without a database.
 func TestInvalidRequests(t *testing.T) {
 	home := configuredHome(t, 30)
 

@@ -6,15 +6,19 @@ package saferm
 //  3. Restore failure results: A completed occupant delete remains recoverable when later recording or claiming fails.
 //  4. Restore preparation: Invalid or ambiguous replacement never claims the original or removes the occupant.
 //  5. Restore transfer failures: Failed occupant or original transfers retain both items and record their outcomes.
-//  6. Failed execution: A failed transfer records its outcome and diagnostic after execution.
+//  6. Failed execution: A failed transfer records its outcome and diagnostic after execution, and its diagnostic names the transfer failure and the source once.
 //  7. Restore refusal: Ineligible records, unsafe recovery paths, and rejected review recording preserve the original.
 //  8. Competing restore claims: A changed original cannot be claimed, while its completed occupying delete remains recoverable.
 //  9. Linked refusal: Missing files leave linked requests pending and deniable.
 //  10. Linked failures: Blocker failure denies its move, while dependent errors do not stop other eligible decisions.
 //  11. Fresh consent: Decisions reread records after confirmation and allow direct decisions after blocker removal.
-//  12. Move preparation: Refused replacement changes neither files nor history and asks no question.
+//  12. Move preparation: A move that could never be carried out is refused before any question, and changes neither files nor history.
 //  13. Move failure results: Failed transfer or pair recording preserves both items and returns recoverable partial results.
 //  14. Retained trash location: Replacement cannot relocate the trash used to preserve its occupant.
+//  15. Restore causes: A restore that cannot start names its own cause: a missing action, a pending action, an action in progress, an ambiguous failed action, or an action that is already resolved.
+//  16. Self-moves under another name: A move between two paths that name the same file is refused before any question and changes neither the file nor history.
+//  17. Consent target: Consent to replace an item replaces only that unchanged item; when another item or a changed item occupies the target, the request asks again and changes nothing.
+//  18. Approved items: Approval of a pending action applies only to the unchanged item that the request was made for; when its source is another item or a changed item, approval is refused and changes nothing.
 
 import (
 	"bytes"
@@ -53,7 +57,7 @@ func TestTransferAfterChangedTrash(t *testing.T) {
 		t.Fatalf("💣 fixture config: %v", err)
 	}
 
-	action, _, err := prepareAction(&Request{Command: Delete, Source: source, Reason: "remove"}, home, settings)
+	action, _, err := prepareAction(&Request{Command: Delete, Source: source, Reason: "remove"}, home, &settings)
 	if err != nil {
 		t.Fatalf("💣 fixture preparation: %v", err)
 	}
@@ -71,7 +75,7 @@ func TestTransferAfterChangedTrash(t *testing.T) {
 
 	writeFile(t, filepath.Join(home, "trash"), "blocking file")
 
-	result, err := runRecordedAction(t.Context(), home, settings, history, &action)
+	result, err := runRecordedAction(t.Context(), home, &settings, history, &action)
 	if err == nil || len(result.Actions) != 1 {
 		t.Errorf("✗ failed transfer: %+v, %v", result, err)
 	}
@@ -171,7 +175,7 @@ func TestRestoreRecordingFailures(t *testing.T) {
 
 			executeSQL(t, home, query)
 
-			result, err := Run(t.Context(), &Request{Command: Restore, ID: strconv.FormatInt(original.ID, 10), Overwrite: true, Force: true})
+			result, err := Run(t.Context(), &Request{Command: Restore, ID: strconv.FormatInt(original.ID, 10), Force: true})
 			if !errors.Is(err, errs.ErrDatabaseWrite) || len(result.Actions) == 0 {
 				t.Errorf("✗ recording failure omitted recovery result: %+v, %v", result, err)
 
@@ -240,7 +244,7 @@ func TestRestorePreparationRefusals(t *testing.T) {
 	executeSQL(t, home, `UPDATE actions SET status=? WHERE action_id=?`, store.Failed, original.ID)
 	original.Status = store.Failed
 
-	result, err := Run(t.Context(), &Request{Command: Restore, ID: strconv.FormatInt(original.ID, 10), Overwrite: true, Force: true})
+	result, err := Run(t.Context(), &Request{Command: Restore, ID: strconv.FormatInt(original.ID, 10), Force: true})
 	if !errors.Is(err, errs.ErrActionAmbiguous) || len(result.Actions) != 0 {
 		t.Errorf("✗ failed original was not refused as ambiguous: %+v, %v", result, err)
 	}
@@ -286,7 +290,7 @@ func TestRestoreTransferFailures(t *testing.T) {
 				preventFileTransfer(t, source)
 			}
 
-			result, err := Run(t.Context(), &Request{Command: Restore, ID: strconv.FormatInt(original.ID, 10), Overwrite: true, Force: true})
+			result, err := Run(t.Context(), &Request{Command: Restore, ID: strconv.FormatInt(original.ID, 10), Force: true})
 			if !errors.Is(err, errs.ErrFileTransfer) || len(result.Actions) == 0 {
 				t.Errorf("✗ transfer failure omitted result: %+v, %v", result, err)
 
@@ -331,6 +335,9 @@ func TestRestoreTransferFailures(t *testing.T) {
 // What is under test:
 // A destination occupied after validation prevents a move. Its failed outcome
 // is recorded with the failure text and resolution time, preserving both files.
+// A move whose source cannot be transferred returns the transfer error; the
+// returned diagnostic and the recorded failure each hold the transfer error's
+// text once and the quoted source once.
 func TestFailedTransferRecording(t *testing.T) {
 	home := configuredHome(t, 30)
 	source, destination := filepath.Join(home, "source"), filepath.Join(home, "destination")
@@ -341,7 +348,7 @@ func TestFailedTransferRecording(t *testing.T) {
 		t.Fatalf("💣 configuration: %v", err)
 	}
 
-	action, _, err := prepareAction(&Request{Command: Move, Source: source, Destination: destination, Reason: "relocate"}, home, settings)
+	action, _, err := prepareAction(&Request{Command: Move, Source: source, Destination: destination, Reason: "relocate"}, home, &settings)
 	if err != nil {
 		t.Fatalf("💣 prepare move: %v", err)
 	}
@@ -354,7 +361,7 @@ func TestFailedTransferRecording(t *testing.T) {
 
 	writeFile(t, destination, "destination contents")
 
-	if _, err = runRecordedAction(t.Context(), home, settings, history, &action); err == nil {
+	if _, err = runRecordedAction(t.Context(), home, &settings, history, &action); err == nil {
 		t.Error("✗ occupied destination accepted")
 	}
 
@@ -365,6 +372,29 @@ func TestFailedTransferRecording(t *testing.T) {
 
 	assertFile(t, source, "source contents")
 	assertFile(t, destination, "destination contents")
+
+	held := filepath.Join(home, "held", "source")
+	writeFile(t, held, "held contents")
+
+	heldAction, _, err := prepareAction(&Request{Command: Move, Source: held, Destination: filepath.Join(home, "received"), Reason: "relocate"}, home, &settings)
+	if err != nil {
+		t.Fatalf("💣 prepare held move: %v", err)
+	}
+
+	preventFileTransfer(t, held)
+
+	_, transferErr := runRecordedAction(t.Context(), home, &settings, history, &heldAction)
+
+	heldRecord, err := history.Get(t.Context(), heldAction.ID)
+	if err != nil || !errors.Is(transferErr, errs.ErrFileTransfer) {
+		t.Fatalf("💣 no failed transfer to inspect: %v, %v", transferErr, err)
+	}
+
+	for _, diagnostic := range []string{transferErr.Error(), heldRecord.Failure} {
+		if strings.Count(diagnostic, errs.ErrFileTransfer.Error()) != 1 || strings.Count(diagnostic, strconv.Quote(heldAction.Source)) != 1 {
+			t.Errorf("✗ a failed transfer is not named once: %q", diagnostic)
+		}
+	}
 
 	if !t.Failed() {
 		t.Log("✓ failed execution records its outcome and preserves files")
@@ -422,7 +452,7 @@ func TestRestoreRefusals(t *testing.T) {
 				t.Fatalf("💣 inspect initial history: %v", err)
 			}
 
-			result, err := Run(t.Context(), &Request{Command: Restore, ID: strconv.FormatInt(original.ID, 10), Overwrite: true, Force: true})
+			result, err := Run(t.Context(), &Request{Command: Restore, ID: strconv.FormatInt(original.ID, 10), Force: true})
 			if !errors.Is(err, refusalError) || len(result.Actions) != 0 {
 				t.Errorf("✗ %s refusal: %+v, %v", refusal, result, err)
 			}
@@ -462,7 +492,7 @@ func TestRestoreClaimConflict(t *testing.T) {
 	writeFile(t, source, "occupying contents")
 	executeSQL(t, home, fmt.Sprintf(`CREATE TRIGGER competing_claim AFTER INSERT ON actions BEGIN UPDATE actions SET in_progress=1 WHERE action_id=%d; END`, original.ID))
 
-	result, err := Run(t.Context(), &Request{Command: Restore, ID: strconv.FormatInt(original.ID, 10), Overwrite: true, Force: true})
+	result, err := Run(t.Context(), &Request{Command: Restore, ID: strconv.FormatInt(original.ID, 10), Force: true})
 	if !errors.Is(err, errs.ErrActionBusy) || len(result.Actions) != 1 || result.Actions[0].ID == original.ID || result.Actions[0].Status != store.Completed {
 		t.Errorf("✗ competing claim lost the completed delete: %+v, %v", result, err)
 
@@ -608,6 +638,10 @@ func TestDependentErrors(t *testing.T) {
 		}
 
 		action := store.Action{Type: Move, Status: store.Pending, Source: source, Destination: source + "-destination", Reason: "relocate", BlockerID: deleted.ID, Operation: Move}
+		if condition != "missing" {
+			action.ObservedSource = observeSource(t, source)
+		}
+
 		if err = history.Create(t.Context(), &action); err != nil {
 			t.Fatalf("💣 save dependent: %v", err)
 		}
@@ -691,7 +725,7 @@ func TestLinkedClaimConflict(t *testing.T) {
 		t.Fatalf("💣 fixture configuration: %v", err)
 	}
 
-	result, err = decide(t.Context(), &Request{Decision: store.DenyDecision}, home, settings, history, &staleMove)
+	result, err = decide(t.Context(), &Request{Decision: store.DenyDecision}, home, &settings, history, &staleMove)
 	if !errors.Is(err, errs.ErrActionBusy) || len(result.Actions) != 1 || !reflect.DeepEqual(result.Actions[0], moved) {
 		t.Errorf("✗ stale decision changed the latest action: %+v, %v", result, err)
 	}
@@ -775,11 +809,12 @@ func TestFreshLinkedConsent(t *testing.T) {
 // Test layer: Hardening/adversarial.
 // Test kind: Permanent.
 // What is under test:
-// Replacement without overwrite, across overlapping paths, into the active
-// database directory, or into its own trash is refused before consent or any
-// mutation. Force alone never authorizes replacing the destination.
+// A file moved to the directory that already holds it, a directory moved over
+// the directory of the active database, and a directory moved over the
+// directory that holds its own trash are each refused before consent or any
+// mutation.
 func TestMovePreparationRefusals(t *testing.T) {
-	for _, condition := range []string{"no overwrite", "force alone", "overlap", "database", "trash overlap"} {
+	for _, condition := range []string{"overlap", "database", "trash overlap"} {
 		t.Run(condition, func(t *testing.T) {
 			homeDirectory := configuredHome(t, 30)
 
@@ -804,10 +839,15 @@ func TestMovePreparationRefusals(t *testing.T) {
 				writeConfig(t, home, fmt.Sprintf("trash-path = %q\nrequire-review = []\n", filepath.Join(destination, "trash")))
 			}
 
-			writeFile(t, source, "moving contents")
+			movingFile := source
+			if condition != "overlap" {
+				movingFile = filepath.Join(source, "moving")
+			}
+
+			writeFile(t, movingFile, "moving contents")
 			writeFile(t, occupant, "occupying contents")
 
-			request := Request{Command: Move, Source: source, Destination: destination, Reason: "replace", Overwrite: condition != "no overwrite" && condition != "force alone", Force: condition == "force alone"}
+			request := Request{Command: Move, Source: source, Destination: destination, Reason: "replace"}
 
 			result, err := Run(t.Context(), &request)
 			if err == nil || errors.Is(err, errs.ErrConfirmation) || result.Confirmation != nil || len(result.Actions) != 0 {
@@ -819,7 +859,7 @@ func TestMovePreparationRefusals(t *testing.T) {
 				t.Errorf("✗ refused move changed history: %+v, %v", history, err)
 			}
 
-			assertFile(t, source, "moving contents")
+			assertFile(t, movingFile, "moving contents")
 			assertFile(t, occupant, "occupying contents")
 
 			if !t.Failed() {
@@ -863,7 +903,7 @@ func TestMoveTransferFailures(t *testing.T) {
 
 			preventFileTransfer(t, restricted)
 
-			result, err := Run(t.Context(), &Request{Command: Move, Source: source, Destination: destination, Reason: "replace", Overwrite: true, Force: true})
+			result, err := Run(t.Context(), &Request{Command: Move, Source: source, Destination: destination, Reason: "replace", Force: true})
 			if !errors.Is(err, errs.ErrFileTransfer) || len(result.Actions) != 2 {
 				t.Errorf("✗ failed replacement omitted its outcomes: %+v, %v", result, err)
 
@@ -940,7 +980,7 @@ func TestMovePairRecordingFailure(t *testing.T) {
 
 			executeSQL(t, home, `CREATE TRIGGER reject_pair BEFORE INSERT ON actions BEGIN SELECT RAISE(FAIL,'pair rejected'); END`)
 
-			result, err := Run(t.Context(), &Request{Command: Move, Source: source, Destination: destination, Reason: "replace", Overwrite: true, Force: true})
+			result, err := Run(t.Context(), &Request{Command: Move, Source: source, Destination: destination, Reason: "replace", Force: true})
 			if !errors.Is(err, errs.ErrDatabaseWrite) {
 				t.Errorf("✗ pair recording error lost: %+v, %v", result, err)
 			}
@@ -1017,9 +1057,9 @@ func TestCanceledReplacement(t *testing.T) {
 	}
 	defer history.Close()
 
-	request := Request{Command: Move, Source: source, Destination: destination, Reason: "replace", Overwrite: true, Force: true}
+	request := Request{Command: Move, Source: source, Destination: destination, Reason: "replace", Force: true}
 
-	moved, _, err := prepareAction(&request, home, settings)
+	moved, _, err := prepareAction(&request, home, &settings)
 	if err != nil {
 		t.Fatalf("💣 cancellation preparation: %v", err)
 	}
@@ -1027,7 +1067,7 @@ func TestCanceledReplacement(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	result, err := replaceMove(ctx, &request, home, settings, history, &moved)
+	result, err := replaceMove(ctx, &request, home, &settings, history, &moved)
 	if !errors.Is(err, context.Canceled) || len(result.Actions) != 2 {
 		t.Errorf("✗ canceled replacement omitted its outcomes: %+v, %v", result, err)
 	} else if result.Actions[0].Status != store.Denied || result.Actions[0].Decision != store.DenyDecision || result.Actions[0].ResolvedAt.IsZero() || result.Actions[1].Status != store.Failed {
@@ -1062,12 +1102,12 @@ func TestReplacementTrashLocation(t *testing.T) {
 					movingDirectory := filepath.Join(home, "source")
 					occupantPath := filepath.Join(home, "destination")
 					writeFile(t, filepath.Join(movingDirectory, "document"), "moving contents")
-					request := Request{Command: Move, Source: movingDirectory, Destination: occupantPath, Reason: "replace", Overwrite: true, Force: true}
+					request := Request{Command: Move, Source: movingDirectory, Destination: occupantPath, Reason: "replace", Force: true}
 
 					if operation == Restore {
 						original := performAction(t, Request{Command: Move, Source: movingDirectory, Destination: occupantPath, Reason: "relocate"})
 						movingDirectory, occupantPath = occupantPath, movingDirectory
-						request = Request{Command: Restore, ID: strconv.FormatInt(original.ID, 10), Overwrite: true, Force: true}
+						request = Request{Command: Restore, ID: strconv.FormatInt(original.ID, 10), Force: true}
 					}
 
 					writeFile(t, occupantPath, "occupying contents")
@@ -1147,11 +1187,11 @@ func TestReplacementTrashAliases(t *testing.T) {
 				occupantPath := filepath.Join(home, "destination")
 				writeFile(t, filepath.Join(movingDirectory, "document"), "moving contents")
 
-				request := Request{Command: Move, Source: movingDirectory, Destination: occupantPath, Reason: "replace", Overwrite: true, Force: true}
+				request := Request{Command: Move, Source: movingDirectory, Destination: occupantPath, Reason: "replace", Force: true}
 				if operation == Restore {
 					original := performAction(t, Request{Command: Move, Source: movingDirectory, Destination: occupantPath, Reason: "relocate"})
 					movingDirectory, occupantPath = occupantPath, movingDirectory
-					request = Request{Command: Restore, ID: strconv.FormatInt(original.ID, 10), Overwrite: true, Force: true}
+					request = Request{Command: Restore, ID: strconv.FormatInt(original.ID, 10), Force: true}
 				}
 
 				writeFile(t, occupantPath, "occupying contents")
@@ -1266,7 +1306,7 @@ func TestReplacementTrashIndependentAliases(t *testing.T) {
 				trashPath = filepath.Join(trashPath, "nested")
 			}
 
-			if err := checkReplacementTrash(sourcePath, home, config.Settings{TrashPath: &trashPath}); err != nil {
+			if err := checkReplacementTrash(sourcePath, home, &config.Settings{TrashPath: &trashPath}); err != nil {
 				t.Errorf("✗ independent trash was refused: %v", err)
 			}
 
@@ -1320,7 +1360,7 @@ func TestReplacementTrashErrors(t *testing.T) {
 				expectedError = errs.ErrPathResolve
 			}
 
-			if err := checkReplacementTrash(sourcePath, home, settings); !errors.Is(err, expectedError) {
+			if err := checkReplacementTrash(sourcePath, home, &settings); !errors.Is(err, expectedError) {
 				t.Errorf("✗ invalid trash location error: %v", err)
 			}
 
@@ -1334,6 +1374,543 @@ func TestReplacementTrashErrors(t *testing.T) {
 
 	if !t.Failed() {
 		t.Log("✓ trash validation identifies configuration and resolution errors")
+	}
+}
+
+// TestRestoreCauses verifies invariant #15: Restore causes.
+// Test class: Expanded.
+// Test layer: Hardening/adversarial.
+// Test kind: Permanent.
+// What is under test:
+// Restoring an ID that history does not hold returns the missing-action error
+// with that ID. Restoring a pending action returns the pending-action error,
+// whose text is the catalog guidance with the action's ID. Restoring an action
+// in progress returns the busy error. Restoring a failed action whose source
+// is occupied returns the ambiguity error, with force as without it. Restoring
+// a restored action and a denied action returns the not-eligible error. Each
+// refusal returns only its own cause among these five, asks no question, and
+// leaves history and files unchanged.
+func TestRestoreCauses(t *testing.T) {
+	home := configuredHome(t, 30)
+	causes := []error{errs.ErrActionMissing, errs.ErrActionPending, errs.ErrActionBusy, errs.ErrActionAmbiguous, errs.ErrActionResolved}
+
+	created := make(map[string]store.Action)
+
+	for _, name := range []string{"pending", "busy", "failed", "restored", "denied"} {
+		source := filepath.Join(home, name)
+		writeFile(t, source, name+" contents")
+
+		if name == "pending" || name == "denied" {
+			writeConfig(t, home, fmt.Sprintf("trash-path = %q\nrequire-review = [%q]\n", filepath.Join(home, "trash"), source))
+		}
+
+		created[name] = performAction(t, Request{Command: Delete, Source: source, Reason: "remove"})
+		writeConfig(t, home, fmt.Sprintf("trash-path = %q\nrequire-review = []\n", filepath.Join(home, "trash")))
+	}
+
+	performAction(t, Request{Command: Restore, ID: strconv.FormatInt(created["restored"].ID, 10)})
+	performAction(t, Request{Command: Dispose, ID: strconv.FormatInt(created["denied"].ID, 10), Decision: store.DenyDecision})
+	executeSQL(t, home, `UPDATE actions SET in_progress=1 WHERE action_id=?`, created["busy"].ID)
+	executeSQL(t, home, `UPDATE actions SET status=? WHERE action_id=?`, store.Failed, created["failed"].ID)
+	writeFile(t, created["failed"].Source, "occupying contents")
+
+	history, err := Run(t.Context(), &Request{Command: List})
+	if err != nil {
+		t.Fatalf("💣 inspect history: %v", err)
+	}
+
+	pendingID, missingID := created["pending"].ID, int64(len(history.Actions)+1000)
+	pendingText := fmt.Sprintf(strings.ReplaceAll(appstrings.Text("error.actionPendingDetail"), "%w", errs.ErrActionPending.Error()), pendingID)
+
+	for _, testCase := range []struct {
+		name      string
+		actionID  int64
+		force     bool
+		cause     error
+		causeText string
+	}{
+		{"missing", missingID, false, errs.ErrActionMissing, strconv.FormatInt(missingID, 10)},
+		{"pending", pendingID, false, errs.ErrActionPending, pendingText},
+		{"busy", created["busy"].ID, false, errs.ErrActionBusy, strconv.FormatInt(created["busy"].ID, 10)},
+		{"failed", created["failed"].ID, false, errs.ErrActionAmbiguous, strconv.FormatInt(created["failed"].ID, 10)},
+		{"failed with force", created["failed"].ID, true, errs.ErrActionAmbiguous, strconv.FormatInt(created["failed"].ID, 10)},
+		{"restored", created["restored"].ID, false, errs.ErrActionResolved, strconv.FormatInt(created["restored"].ID, 10)},
+		{"denied", created["denied"].ID, false, errs.ErrActionResolved, strconv.FormatInt(created["denied"].ID, 10)},
+	} {
+		refused, err := Run(t.Context(), &Request{Command: Restore, ID: strconv.FormatInt(testCase.actionID, 10), Force: testCase.force})
+		if err == nil || !strings.Contains(err.Error(), testCase.causeText) || refused.Confirmation != nil {
+			t.Errorf("✗ %s: %+v, %v", testCase.name, refused, err)
+		}
+
+		if testCase.name == "pending" && err != nil && err.Error() != pendingText {
+			t.Errorf("✗ pending guidance: got %q, want %q", err.Error(), pendingText)
+		}
+
+		for _, cause := range causes {
+			if errors.Is(err, cause) != errors.Is(cause, testCase.cause) {
+				t.Errorf("✗ %s restore and cause %q: %v", testCase.name, cause, err)
+			}
+		}
+	}
+
+	if unchanged, err := Run(t.Context(), &Request{Command: List}); err != nil || !reflect.DeepEqual(unchanged.Actions, history.Actions) {
+		t.Errorf("✗ refused restores changed history: %v", err)
+	}
+
+	assertFile(t, created["pending"].Source, "pending contents")
+	assertFile(t, created["failed"].Source, "occupying contents")
+	assertFile(t, filepath.Join(home, "trash", created["failed"].TrashID), "failed contents")
+	assertFile(t, filepath.Join(home, "trash", created["busy"].TrashID), "busy contents")
+
+	if !t.Failed() {
+		t.Log("✓ each restore refusal names its own cause")
+	}
+}
+
+// TestSelfMoveAliases verifies invariant #16: Self-moves under another name.
+// Test class: Expanded.
+// Test layer: Hardening/adversarial.
+// Test kind: Permanent.
+// What is under test:
+// A file has a hard link, and on a volume that ignores letter case its name
+// also has a second spelling. A move from the file to the hard link, and to
+// the other spelling where there is one, returns the overlap error and asks no
+// question, whether the request is plain, forced, or confirmed. Afterwards the
+// file holds its contents under its own name and history holds no action.
+func TestSelfMoveAliases(t *testing.T) {
+	homeDirectory := configuredHome(t, 30)
+
+	home, err := filepath.EvalSymlinks(homeDirectory)
+	if err != nil {
+		t.Fatalf("💣 resolve fixture home: %v", err)
+	}
+
+	original, alias := filepath.Join(home, "Quarterly.txt"), filepath.Join(home, "alias.txt")
+	writeFile(t, original, "quarterly contents")
+
+	if err = os.Link(original, alias); err != nil {
+		t.Fatalf("💣 fixture hard link: %v", err)
+	}
+
+	otherNames := []string{alias}
+
+	respelled := filepath.Join(home, "quarterly.txt")
+	if _, err = os.Lstat(respelled); err == nil {
+		otherNames = append(otherNames, respelled)
+	}
+
+	for _, otherName := range otherNames {
+		for _, request := range []Request{
+			{Command: Move, Source: original, Destination: otherName, Reason: "rename"},
+			{Command: Move, Source: original, Destination: otherName, Reason: "rename", Force: true},
+			{Command: Move, Source: original, Destination: otherName, Reason: "rename", Confirmed: true},
+		} {
+			refused, err := Run(t.Context(), &request)
+			if !errors.Is(err, errs.ErrFileOverlap) || refused.Confirmation != nil || len(refused.Actions) != 0 {
+				t.Errorf("✗ move to %q, force %t, confirmed %t: %+v, %v", otherName, request.Force, request.Confirmed, refused, err)
+			}
+		}
+	}
+
+	assertFile(t, original, "quarterly contents")
+	assertFile(t, alias, "quarterly contents")
+
+	if history, err := Run(t.Context(), &Request{Command: List}); err != nil || len(history.Actions) != 0 {
+		t.Errorf("✗ refused self-moves changed history: %+v, %v", history.Actions, err)
+	}
+
+	if trashed, err := os.ReadDir(filepath.Join(home, "trash")); err == nil && len(trashed) != 0 {
+		t.Errorf("✗ a refused self-move put an item in trash: %v", trashed)
+	}
+
+	if !t.Failed() {
+		t.Log("✓ a move between two names of one file changes nothing")
+	}
+}
+
+// TestConsentTarget verifies invariant #17: Consent target.
+// Test class: Expanded.
+// Test layer: Hardening/adversarial.
+// Test kind: Permanent.
+// What is under test:
+// A move to an occupied file returns a question that holds the observation of
+// that file. The same request, confirmed without an observation, asks again.
+// A different file with the same size and modification time then takes the
+// occupied path. The request, confirmed with the first observation, asks
+// again with the observation of the new file, and changes neither that file,
+// the moving file, nor history. Confirmed with the new observation, the
+// request replaces the new file recoverably. A restore to an occupied source
+// behaves the same: confirmed without an observation, and confirmed with the
+// observation of an occupant that was replaced since, it asks again and
+// changes nothing; confirmed with the current observation, it restores. A
+// forced move replaces the occupant without a question. A move whose
+// questioned occupant was removed, or was removed and replaced by an empty
+// folder of its name, returns the changed-item error when it is confirmed with
+// the observation of the question: the moving file stays, the folder stays
+// empty, and history does not change. A restore whose questioned occupant was
+// removed returns the same error and keeps the original restorable. The delete
+// of an occupant that is created for an expected item returns the changed-item
+// error, records nothing, and leaves the file when a different file with the
+// same size and modification time has taken the path.
+func TestConsentTarget(t *testing.T) {
+	homeDirectory := configuredHome(t, 30)
+
+	home, err := filepath.EvalSymlinks(homeDirectory)
+	if err != nil {
+		t.Fatalf("💣 resolve fixture home: %v", err)
+	}
+
+	source, destination := filepath.Join(home, "notes.txt"), filepath.Join(home, "destination.txt")
+
+	writeFile(t, source, "moving contents")
+	writeFile(t, destination, "first occupant")
+
+	deletedSource := filepath.Join(home, "restored.txt")
+	writeFile(t, deletedSource, "original contents")
+	deleted := performAction(t, Request{Command: Delete, Source: deletedSource, Reason: "retain original"})
+	writeFile(t, deletedSource, "first occupant")
+
+	for _, replacement := range []struct {
+		request           Request
+		target            string
+		replacedContents  string
+		completedContents string
+	}{
+		{Request{Command: Move, Source: source, Destination: destination, Reason: "replace"}, destination, "other occupant", "moving contents"},
+		{Request{Command: Restore, ID: strconv.FormatInt(deleted.ID, 10)}, deletedSource, "other occupant", "original contents"},
+	} {
+		request := replacement.request
+
+		recordedBefore, err := Run(t.Context(), &Request{Command: List})
+		if err != nil {
+			t.Fatalf("💣 list history: %v", err)
+		}
+
+		question, err := Run(t.Context(), &request)
+		if !errors.Is(err, errs.ErrConfirmation) || question.Confirmation == nil || question.Confirmation.Occupant == nil || question.Confirmation.Occupant.Path != replacement.target {
+			t.Fatalf("💣 %s: no question with the occupant to answer: %+v, %v", request.Command, question, err)
+		}
+
+		request.Confirmed = true
+
+		if asked, err := Run(t.Context(), &request); !errors.Is(err, errs.ErrConfirmation) || asked.Confirmation == nil {
+			t.Errorf("✗ %s: consent without an observation was applied: %+v, %v", request.Command, asked, err)
+		}
+
+		replaceFile(t, replacement.target, replacement.replacedContents)
+
+		request.ConfirmedOccupant = question.Confirmation.Occupant
+
+		asked, err := Run(t.Context(), &request)
+		if !errors.Is(err, errs.ErrConfirmation) || asked.Confirmation == nil || asked.Confirmation.Occupant == nil || asked.Confirmation.Occupant.Matches(question.Confirmation.Occupant) {
+			t.Fatalf("💣 %s: consent for the replaced occupant was applied: %+v, %v", request.Command, asked, err)
+		}
+
+		assertFile(t, replacement.target, replacement.replacedContents)
+
+		if recorded, err := Run(t.Context(), &Request{Command: List}); err != nil || !reflect.DeepEqual(recorded.Actions, recordedBefore.Actions) {
+			t.Errorf("✗ %s: a question changed history: %+v, %v", request.Command, recorded.Actions, err)
+		}
+
+		request.ConfirmedOccupant = asked.Confirmation.Occupant
+
+		replaced, err := Run(t.Context(), &request)
+		if err != nil || len(replaced.Actions) != 2 {
+			t.Errorf("✗ %s: consent for the current occupant: %+v, %v", request.Command, replaced, err)
+
+			continue
+		}
+
+		for _, action := range replaced.Actions {
+			if action.Type == Delete && action.Source == replacement.target && action.ID != deleted.ID {
+				assertFile(t, filepath.Join(home, "trash", action.TrashID), replacement.replacedContents)
+			}
+		}
+
+		assertFile(t, replacement.target, replacement.completedContents)
+	}
+
+	writeFile(t, source, "moving again")
+
+	if forced, err := Run(t.Context(), &Request{Command: Move, Source: source, Destination: destination, Reason: "replace", Force: true}); err != nil || len(forced.Actions) != 2 {
+		t.Errorf("✗ forced move: %+v, %v", forced, err)
+	}
+
+	assertFile(t, destination, "moving again")
+
+	for _, laterItem := range []string{"nothing", "empty folder"} {
+		staleSource, staleDestination := filepath.Join(home, "stale source "+laterItem), filepath.Join(home, "stale destination "+laterItem)
+		writeFile(t, staleSource, "stale moving contents")
+		writeFile(t, staleDestination, "questioned occupant")
+
+		recordedBefore, err := Run(t.Context(), &Request{Command: List})
+		if err != nil {
+			t.Fatalf("💣 list history: %v", err)
+		}
+
+		staleRequest := Request{Command: Move, Source: staleSource, Destination: staleDestination, Reason: "replace"}
+
+		question, err := Run(t.Context(), &staleRequest)
+		if !errors.Is(err, errs.ErrConfirmation) || question.Confirmation == nil {
+			t.Fatalf("💣 %s: no question to answer: %+v, %v", laterItem, question, err)
+		}
+
+		if err = os.Remove(staleDestination); err == nil && laterItem == "empty folder" {
+			err = os.Mkdir(staleDestination, 0o700)
+		}
+
+		if err != nil {
+			t.Fatalf("💣 %s: change the occupant: %v", laterItem, err)
+		}
+
+		staleRequest.Confirmed, staleRequest.ConfirmedOccupant = true, question.Confirmation.Occupant
+
+		if moved, err := Run(t.Context(), &staleRequest); !errors.Is(err, errs.ErrFileChanged) || len(moved.Actions) != 0 {
+			t.Errorf("✗ %s: a stale answer moved the file: %+v, %v", laterItem, moved, err)
+		}
+
+		assertFile(t, staleSource, "stale moving contents")
+
+		if laterItem == "empty folder" {
+			if folderEntries, err := os.ReadDir(staleDestination); err != nil || len(folderEntries) != 0 {
+				t.Errorf("✗ the empty folder received an item: %v, %v", folderEntries, err)
+			}
+		} else {
+			assertAbsent(t, staleDestination)
+		}
+
+		if recorded, err := Run(t.Context(), &Request{Command: List}); err != nil || !reflect.DeepEqual(recorded.Actions, recordedBefore.Actions) {
+			t.Errorf("✗ %s: a stale answer changed history: %+v, %v", laterItem, recorded.Actions, err)
+		}
+	}
+
+	staleOriginal := filepath.Join(home, "stale original.txt")
+	writeFile(t, staleOriginal, "kept original")
+	staleDelete := performAction(t, Request{Command: Delete, Source: staleOriginal, Reason: "retain original"})
+	writeFile(t, staleOriginal, "questioned occupant")
+
+	staleRestore := Request{Command: Restore, ID: strconv.FormatInt(staleDelete.ID, 10)}
+
+	restoreQuestion, err := Run(t.Context(), &staleRestore)
+	if !errors.Is(err, errs.ErrConfirmation) || restoreQuestion.Confirmation == nil {
+		t.Fatalf("💣 no restore question to answer: %+v, %v", restoreQuestion, err)
+	}
+
+	if err = os.Remove(staleOriginal); err != nil {
+		t.Fatalf("💣 remove the questioned occupant: %v", err)
+	}
+
+	staleRestore.Confirmed, staleRestore.ConfirmedOccupant = true, restoreQuestion.Confirmation.Occupant
+
+	if restored, err := Run(t.Context(), &staleRestore); !errors.Is(err, errs.ErrFileChanged) || len(restored.Actions) != 0 {
+		t.Errorf("✗ a stale answer restored the file: %+v, %v", restored, err)
+	}
+
+	assertAbsent(t, staleOriginal)
+	assertFile(t, filepath.Join(home, "trash", staleDelete.TrashID), "kept original")
+
+	if restored := performAction(t, Request{Command: Restore, ID: strconv.FormatInt(staleDelete.ID, 10)}); restored.Status != store.Restored {
+		t.Errorf("✗ the original is no longer restorable: %+v", restored)
+	}
+
+	settings, err := config.Load(home)
+	if err != nil {
+		t.Fatalf("💣 load settings: %v", err)
+	}
+
+	history, err := store.Open(t.Context(), filepath.Join(home, config.Directory, config.Database))
+	if err != nil {
+		t.Fatalf("💣 open history: %v", err)
+	}
+	defer history.Close()
+
+	recordedBefore, err := history.List(t.Context(), "", 0)
+	if err != nil {
+		t.Fatalf("💣 list history: %v", err)
+	}
+
+	agreedOccupant := observeSource(t, destination)
+
+	replaceFile(t, destination, "other again!")
+
+	created, err := createAction(t.Context(), &Request{Command: Delete, Source: destination, Reason: "replace"}, home, &settings, history, agreedOccupant, false)
+	if !errors.Is(err, errs.ErrFileChanged) || len(created.Actions) != 0 {
+		t.Errorf("✗ delete of an occupant that is not the agreed item: %+v, %v", created, err)
+	}
+
+	assertFile(t, destination, "other again!")
+
+	if recorded, err := history.List(t.Context(), "", 0); err != nil || !reflect.DeepEqual(recorded, recordedBefore) {
+		t.Errorf("✗ a refused occupant delete changed history: %+v, %v", recorded, err)
+	}
+
+	if !t.Failed() {
+		t.Log("✓ consent replaces only the unchanged item that the question was about")
+	}
+}
+
+// TestApprovedItems verifies invariant #18: Approved items.
+// Test class: Expanded.
+// Test layer: Hardening/adversarial.
+// Test kind: Permanent.
+// What is under test:
+// A delete and a move of protected files are saved pending. Bytes are then
+// appended to the delete's file, and a different file with the same size and
+// modification time takes the move's source path. Approving either action
+// returns the changed-item error with the action's ID and path, leaves the
+// action pending, and changes no file. Denying both then succeeds. A forced
+// move onto a protected occupant saves the move and the occupant's delete
+// pending. After a different file with the same size and modification time
+// takes the occupant's path, approving the delete, and approving the move with
+// confirmation, each return the changed-item error, leave both actions pending,
+// and change no file. A second forced move onto another protected occupant
+// waits only for that occupant's delete. After a different file with the same
+// size and modification time takes the moving source's path, approving the
+// delete puts the occupant in trash and returns the changed-item error for the
+// move, which stays pending with the new file in place and the destination
+// free; approving the move itself returns the same error. A pending delete
+// whose file did not change is approved and carried out. A refused action is
+// stored exactly as it was before the approval was tried. A pending delete
+// whose record holds no observation of its file is approved and carried out,
+// as its request was recorded.
+func TestApprovedItems(t *testing.T) {
+	homeDirectory := isolateHome(t)
+
+	home, err := filepath.EvalSymlinks(homeDirectory)
+	if err != nil {
+		t.Fatalf("💣 resolve fixture home: %v", err)
+	}
+
+	edited, swapped, unchanged, recordedPlainly := filepath.Join(home, "edited.txt"), filepath.Join(home, "swapped.txt"), filepath.Join(home, "unchanged.txt"), filepath.Join(home, "recorded plainly.txt")
+	moving, occupant := filepath.Join(home, "moving.txt"), filepath.Join(home, "occupant.txt")
+	waiting, releasedOccupant := filepath.Join(home, "waiting.txt"), filepath.Join(home, "released occupant.txt")
+	writeConfig(t, home, fmt.Sprintf("trash-path = %q\nrequire-review = [%q, %q, %q, %q, %q, %q]\n", filepath.Join(home, "trash"), edited, swapped, unchanged, recordedPlainly, occupant, releasedOccupant))
+
+	for file, contents := range map[string]string{
+		edited: "first contents", swapped: "first contents", unchanged: "first contents", recordedPlainly: "first contents", moving: "moving contents", occupant: "first occupant",
+		waiting: "waiting contents", releasedOccupant: "released occupant",
+	} {
+		writeFile(t, file, contents)
+	}
+
+	pendingDelete := performAction(t, Request{Command: Delete, Source: edited, Reason: "remove"})
+	pendingMove := performAction(t, Request{Command: Move, Source: swapped, Destination: filepath.Join(home, "moved.txt"), Reason: "relocate"})
+	pendingUnchanged := performAction(t, Request{Command: Delete, Source: unchanged, Reason: "remove"})
+
+	writeFile(t, edited, "first contents and more")
+	replaceFile(t, swapped, "other contents")
+
+	for _, changed := range []struct {
+		action   store.Action
+		contents string
+	}{{pendingDelete, "first contents and more"}, {pendingMove, "other contents"}} {
+		actionID := strconv.FormatInt(changed.action.ID, 10)
+
+		refused, err := Run(t.Context(), &Request{Command: Dispose, ID: actionID, Decision: store.ApproveDecision})
+		if !errors.Is(err, errs.ErrFileChanged) || !strings.Contains(fmt.Sprint(err), strconv.Quote(changed.action.Source)) || len(refused.Actions) != 1 || !reflect.DeepEqual(refused.Actions[0], changed.action) {
+			t.Errorf("✗ approval of changed %s %d: %+v, %v", changed.action.Type, changed.action.ID, refused, err)
+		}
+
+		assertFile(t, changed.action.Source, changed.contents)
+
+		if denied, err := Run(t.Context(), &Request{Command: Dispose, ID: actionID, Decision: store.DenyDecision}); err != nil || len(denied.Actions) != 1 || denied.Actions[0].Status != store.Denied {
+			t.Errorf("✗ denial of changed %s %d: %+v, %v", changed.action.Type, changed.action.ID, denied, err)
+		}
+	}
+
+	assertAbsent(t, filepath.Join(home, "moved.txt"))
+
+	if approved, err := Run(t.Context(), &Request{Command: Dispose, ID: strconv.FormatInt(pendingUnchanged.ID, 10), Decision: store.ApproveDecision}); err != nil || len(approved.Actions) != 1 || approved.Actions[0].Status != store.Completed {
+		t.Errorf("✗ approval of an unchanged file: %+v, %v", approved, err)
+	}
+
+	assertAbsent(t, unchanged)
+
+	pendingPlainly := performAction(t, Request{Command: Delete, Source: recordedPlainly, Reason: "remove"})
+	executeSQL(t, home, `UPDATE actions SET observed_source='' WHERE action_id=?`, pendingPlainly.ID)
+
+	if approved, err := Run(t.Context(), &Request{Command: Dispose, ID: strconv.FormatInt(pendingPlainly.ID, 10), Decision: store.ApproveDecision}); err != nil || len(approved.Actions) != 1 || approved.Actions[0].Status != store.Completed {
+		t.Errorf("✗ approval of a delete whose record holds no observation: %+v, %v", approved, err)
+	}
+
+	assertAbsent(t, recordedPlainly)
+	assertFile(t, filepath.Join(home, "trash", pendingPlainly.TrashID), "first contents")
+
+	pair, err := Run(t.Context(), &Request{Command: Move, Source: moving, Destination: occupant, Reason: "replace", Force: true})
+	if err != nil || len(pair.Actions) != 2 || pair.Actions[0].Status != store.Pending || pair.Actions[1].Status != store.Pending {
+		t.Fatalf("💣 no pending move and occupant delete to approve: %+v, %v", pair, err)
+	}
+
+	replaceFile(t, occupant, "other occupant")
+
+	for _, approval := range []Request{
+		{Command: Dispose, ID: strconv.FormatInt(pair.Actions[1].ID, 10), Decision: store.ApproveDecision},
+		{Command: Dispose, ID: strconv.FormatInt(pair.Actions[0].ID, 10), Decision: store.ApproveDecision, Confirmed: true},
+	} {
+		if refused, err := Run(t.Context(), &approval); !errors.Is(err, errs.ErrFileChanged) {
+			t.Errorf("✗ approval %s after the occupant was replaced: %+v, %v", approval.ID, refused, err)
+		}
+
+		assertFile(t, occupant, "other occupant")
+		assertFile(t, moving, "moving contents")
+
+		for _, action := range pair.Actions {
+			if current, err := Run(t.Context(), &Request{Command: View, ID: strconv.FormatInt(action.ID, 10)}); err != nil || len(current.Actions) != 1 || current.Actions[0].Status != store.Pending {
+				t.Errorf("✗ action %d after refused approval %s: %+v, %v", action.ID, approval.ID, current, err)
+			}
+		}
+	}
+
+	if trashed, err := os.ReadDir(filepath.Join(home, "trash")); err != nil || len(trashed) != 2 {
+		t.Errorf("✗ trash holds other than the two approved files: %v, %v", trashed, err)
+	}
+
+	waitingPair, err := Run(t.Context(), &Request{Command: Move, Source: waiting, Destination: releasedOccupant, Reason: "replace", Force: true})
+	if err != nil || len(waitingPair.Actions) != 2 || waitingPair.Actions[0].Status != store.Pending || waitingPair.Actions[0].ReviewRule != "" || waitingPair.Actions[1].Status != store.Pending {
+		t.Fatalf("💣 no move that waits only for its occupant's delete: %+v, %v", waitingPair, err)
+	}
+
+	replaceFile(t, waiting, "another contents")
+
+	waitingMoveID, releasedDeleteID := strconv.FormatInt(waitingPair.Actions[0].ID, 10), strconv.FormatInt(waitingPair.Actions[1].ID, 10)
+
+	released, err := Run(t.Context(), &Request{Command: Dispose, ID: releasedDeleteID, Decision: store.ApproveDecision})
+	if !errors.Is(err, errs.ErrFileChanged) || !strings.Contains(fmt.Sprint(err), strconv.Quote(waiting)) {
+		t.Errorf("✗ a replaced moving source was not refused after its blocker completed: %+v, %v", released, err)
+	}
+
+	for _, approval := range []Request{{Command: View, ID: waitingMoveID}, {Command: Dispose, ID: waitingMoveID, Decision: store.ApproveDecision}} {
+		current, err := Run(t.Context(), &approval)
+		if (approval.Command == Dispose) != errors.Is(err, errs.ErrFileChanged) || len(current.Actions) != 1 || current.Actions[0].Status != store.Pending {
+			t.Errorf("✗ %s of the waiting move after its source was replaced: %+v, %v", approval.Command, current, err)
+		}
+	}
+
+	assertFile(t, waiting, "another contents")
+	assertAbsent(t, releasedOccupant)
+	assertFile(t, filepath.Join(home, "trash", waitingPair.Actions[1].TrashID), "released occupant")
+
+	if !t.Failed() {
+		t.Log("✓ approval applies only to the unchanged item of the request")
+	}
+}
+
+// replaceFile puts a different file at the path with the given contents and
+// with the modification time of the file that was there. The contents must
+// have the length of the earlier file's for the two to differ in identity only.
+func replaceFile(t *testing.T, path, contents string) {
+	t.Helper()
+
+	earlierInfo, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("💣 inspect %q: %v", path, err)
+	}
+
+	replacement := path + ".replacement"
+	writeFile(t, replacement, contents)
+
+	if err := errors.Join(os.Chtimes(replacement, earlierInfo.ModTime(), earlierInfo.ModTime()), os.Rename(replacement, path)); err != nil {
+		t.Fatalf("💣 replace %q: %v", path, err)
 	}
 }
 

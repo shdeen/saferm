@@ -6,14 +6,16 @@ package saferm
 //  3. Occupant types: Replacement retains directories and symbolic links as recoverable items.
 //  4. Linked approval: A delete approval runs an unprotected move, while combined consent approves both named actions.
 //  5. Linked denial: Denying a blocker denies its move with a retained diagnostic and no file changes.
-//  6. Move replacement: Each overwrite preserves its occupant under an independently reviewed delete before moving the source.
-//  7. Replacement consent: An occupied move asks before effects, while an empty move requires no trash.
-//  8. Independent replacements: Separate moves to one destination retain separate occupying deletes in either approval order.
+//  6. Move replacement: Each replacement preserves its occupant under an independently reviewed delete before moving the source.
+//  7. Replacement consent: A move to an occupied path asks before any effect, an affirmative answer and force give the same consent, and a move to a free path asks nothing and requires no trash.
+//  8. Independent replacements: Separate moves to one destination retain separate occupying deletes. Approving one replaces the occupant that both were requested for, and the other is then refused because the destination holds another item.
 //  9. Protected requests: A delete or move waits for approval when a pattern protects its source, a directory above the source, or an item inside the source, and it records the first listed pattern that protects the source, or else an item inside it.
 //  10. Unfollowed links: A symbolic link inside a deleted directory is judged as a link, and the item it points to is neither tested nor changed.
-//  11. Approval status: Only operations requiring a separate decision are pending.
-//  12. Request notifications: Creating a pending request pushes its saved identity once.
-//  13. Malformed rules: While the list holds a malformed pattern, every delete and move is saved pending, and the request returns an error that names the pattern.
+//  11. Directory destinations: A file moved to an existing directory lands inside it under the file's own name, and that recorded path serves the transfer, a collision, an approval, and a later restore.
+//  12. Approval status: Only operations requiring a separate decision are pending.
+//  13. Request notifications: Creating a pending request pushes its saved identity once.
+//  14. Malformed rules: While the list holds a malformed pattern, every delete and move is saved pending, and the request returns an error that names the pattern.
+//  15. Notification preference: A pending action is pushed to the notifier unless the command line saved it while cli-no-notify is set, or it is the occupying delete of a foreground restore.
 
 import (
 	"encoding/json"
@@ -31,6 +33,7 @@ import (
 	"github.com/shdeen/saferm/internal/appstrings"
 	"github.com/shdeen/saferm/internal/config"
 	"github.com/shdeen/saferm/internal/errs"
+	"github.com/shdeen/saferm/internal/filesystem"
 	"github.com/shdeen/saferm/internal/store"
 )
 
@@ -49,7 +52,7 @@ func TestRestorePreservesOccupant(t *testing.T) {
 			original := performAction(t, Request{Command: originalType, Source: source, Destination: filepath.Join(home, "destination"), Reason: "retain original"})
 			writeFile(t, source, "occupying contents")
 
-			result, err := Run(t.Context(), &Request{Command: Restore, ID: strconv.FormatInt(original.ID, 10), Overwrite: true, Confirmed: true})
+			result, err := runConfirmed(t, Request{Command: Restore, ID: strconv.FormatInt(original.ID, 10)})
 			if err != nil || len(result.Actions) != 2 {
 				t.Errorf("✗ %s restore must return occupant delete and restored original: %+v, %v", originalType, result, err)
 
@@ -88,8 +91,10 @@ func TestRestorePreservesOccupant(t *testing.T) {
 // Test class: Core.
 // Test kind: Permanent.
 // What is under test:
-// Force and explicit consent both respect review of the occupant. The original
-// record and bytes remain unchanged until a separate delete approval and restore.
+// Force and explicit consent both respect review of the occupant. The error
+// carries the pending delete's ID and its review rule. The original record and
+// bytes remain unchanged, and approving the delete restores nothing by itself:
+// the original stays as it was until a separate restore.
 func TestRestoreRequiresOccupantReview(t *testing.T) {
 	for _, force := range []bool{false, true} {
 		t.Run("force="+strconv.FormatBool(force), func(t *testing.T) {
@@ -100,7 +105,7 @@ func TestRestoreRequiresOccupantReview(t *testing.T) {
 			writeFile(t, source, "occupying contents")
 			writeConfig(t, home, fmt.Sprintf("trash-path = %q\nrequire-review = [%q]\n", filepath.Join(home, "trash"), source))
 
-			result, err := Run(t.Context(), &Request{Command: Restore, ID: strconv.FormatInt(original.ID, 10), Overwrite: true, Force: force, Confirmed: !force})
+			result, err := runConfirmed(t, Request{Command: Restore, ID: strconv.FormatInt(original.ID, 10), Force: force})
 			if !errors.Is(err, errs.ErrRestorePending) || len(result.Actions) != 1 || result.Actions[0].Type != Delete || result.Actions[0].Status != store.Pending {
 				t.Errorf("✗ protected occupant must await review: %+v, %v", result, err)
 
@@ -109,8 +114,8 @@ func TestRestoreRequiresOccupantReview(t *testing.T) {
 
 			deleted := result.Actions[0]
 
-			pendingMessage := fmt.Sprintf(strings.ReplaceAll(appstrings.Text("error.restorePendingDetail"), "%w", errs.ErrRestorePending.Error()), deleted.ID)
-			if err.Error() != pendingMessage {
+			pendingMessage := fmt.Sprintf(strings.ReplaceAll(appstrings.Text("error.restorePendingDetail"), "%w", errs.ErrRestorePending.Error()), deleted.ID, deleted.ReviewRule)
+			if deleted.ReviewRule != source || err.Error() != pendingMessage {
 				t.Errorf("✗ pending restore did not render its complete catalog message: %v", err)
 			}
 
@@ -122,6 +127,11 @@ func TestRestoreRequiresOccupantReview(t *testing.T) {
 			assertFile(t, source, "occupying contents")
 			assertFile(t, filepath.Join(home, "trash", original.TrashID), "original contents")
 			performAction(t, Request{Command: Dispose, ID: strconv.FormatInt(deleted.ID, 10), Decision: store.ApproveDecision})
+			assertAbsent(t, source)
+
+			if unrestored := performAction(t, Request{Command: View, ID: strconv.FormatInt(original.ID, 10)}); !reflect.DeepEqual(unrestored, original) {
+				t.Errorf("✗ approving the occupying delete changed the original: %+v", unrestored)
+			}
 
 			restored := performAction(t, Request{Command: Restore, ID: strconv.FormatInt(original.ID, 10)})
 			if restored.Status != store.Restored {
@@ -170,7 +180,7 @@ func TestRestoreOccupantTypes(t *testing.T) {
 				}
 			}
 
-			result, err := Run(t.Context(), &Request{Command: Restore, ID: strconv.FormatInt(original.ID, 10), Overwrite: true, Confirmed: true})
+			result, err := runConfirmed(t, Request{Command: Restore, ID: strconv.FormatInt(original.ID, 10)})
 			if err != nil || len(result.Actions) != 2 {
 				t.Errorf("✗ %s replacement: %+v, %v", occupantType, result, err)
 
@@ -362,7 +372,7 @@ func TestLinkedDenial(t *testing.T) {
 	}
 }
 
-// TestMoveOverwrite verifies invariant #6: Move replacement.
+// TestMoveReplacement verifies invariant #6: Move replacement.
 // Test class: Core.
 // Test kind: Permanent.
 // What is under test:
@@ -370,7 +380,7 @@ func TestLinkedDenial(t *testing.T) {
 // with independent review causes and copied request metadata. Force skips only
 // the question. Files remain intact until authorized, and only pending actions
 // send notifications, with the occupying delete before its move.
-func TestMoveOverwrite(t *testing.T) {
+func TestMoveReplacement(t *testing.T) {
 	for _, sourceReview := range []bool{false, true} {
 		for _, occupantReview := range []bool{false, true} {
 			t.Run(fmt.Sprintf("source=%t/occupant=%t", sourceReview, occupantReview), func(t *testing.T) {
@@ -401,11 +411,11 @@ func TestMoveOverwrite(t *testing.T) {
 
 				writeConfig(t, home, fmt.Sprintf("trash-path = %q\nrequire-review = %s\n", filepath.Join(home, "trash"), reviewDocument))
 				listener := notificationReceiver(t, home)
-				request := Request{Command: Move, Source: source, Destination: destination, Reason: "replace", Requester: "Agent", Description: "retain both", Overwrite: true, Force: true}
+				request := Request{Command: Move, Source: source, Destination: destination, Reason: "replace", Requester: "Agent", Description: "retain both", Force: true}
 
 				result, err := Run(t.Context(), &request)
 				if err != nil || len(result.Actions) != 2 {
-					t.Errorf("✗ overwrite did not return its pair: %+v, %v", result, err)
+					t.Errorf("✗ replacement did not return its pair: %+v, %v", result, err)
 
 					return
 				}
@@ -473,7 +483,7 @@ func TestMoveOverwrite(t *testing.T) {
 				assertActionNotifications(t, listener, nil)
 
 				if !t.Failed() {
-					t.Log("✓ overwrite preserves contents and independent reviews")
+					t.Log("✓ replacement preserves contents and independent reviews")
 				}
 			})
 		}
@@ -488,12 +498,14 @@ func TestMoveOverwrite(t *testing.T) {
 // Test class: Core.
 // Test kind: Permanent.
 // What is under test:
-// An occupied overwrite question has the resolved path and no default consent.
-// Refusing it leaves files and history intact. Confirming preserves the occupant
-// and moves the source. Empty moves with overwrite work without a trash setting.
+// A move to an occupied path returns a question that names the resolved path
+// and has no default consent, and changes neither file nor history. The same
+// request confirmed, and the same request forced without any question, each
+// preserve the occupant in trash under its own delete and move the source. A
+// move to a free path asks nothing and works without a trash setting.
 func TestMoveConsent(t *testing.T) {
-	for _, occupied := range []bool{false, true} {
-		t.Run("occupied="+strconv.FormatBool(occupied), func(t *testing.T) {
+	for _, consent := range []string{"free path", "confirmed", "forced"} {
+		t.Run(consent, func(t *testing.T) {
 			homeDirectory := configuredHome(t, 30)
 
 			home, err := filepath.EvalSymlinks(homeDirectory)
@@ -504,15 +516,21 @@ func TestMoveConsent(t *testing.T) {
 			source, destination := filepath.Join(home, "source"), filepath.Join(home, "destination")
 			writeFile(t, source, "moving contents")
 
-			request := Request{Command: Move, Source: source, Destination: destination, Reason: "replace", Overwrite: true}
-			if occupied {
+			request := Request{Command: Move, Source: source, Destination: destination, Reason: "replace", Force: consent == "forced"}
+
+			switch consent {
+			case "free path":
+				writeConfig(t, home, "require-review = []\n")
+			case "forced":
+				writeFile(t, destination, "occupying contents")
+			case "confirmed":
 				writeFile(t, destination, "occupying contents")
 
 				question, err := Run(t.Context(), &request)
 				if !errors.Is(err, errs.ErrConfirmation) || question.Confirmation == nil {
-					t.Errorf("✗ overwrite did not ask: %+v, %v", question, err)
+					t.Errorf("✗ occupied move did not ask: %+v, %v", question, err)
 				} else if question.Confirmation.Path != destination || question.Confirmation.DefaultYes || question.Confirmation.Prompt != appstrings.Text("prompt.moveOverwrite") {
-					t.Errorf("✗ invalid overwrite question: %+v", question.Confirmation)
+					t.Errorf("✗ invalid replacement question: %+v", question.Confirmation)
 				}
 
 				assertFile(t, source, "moving contents")
@@ -524,20 +542,22 @@ func TestMoveConsent(t *testing.T) {
 				}
 
 				request.Confirmed = true
-			} else {
-				writeConfig(t, home, "require-review = []\n")
+				if question.Confirmation != nil {
+					request.ConfirmedOccupant = question.Confirmation.Occupant
+				}
 			}
 
 			result, err := Run(t.Context(), &request)
-			if err != nil || len(result.Actions) == 0 || result.Actions[0].Type != Move || result.Actions[0].Status != store.Completed {
+			if err != nil || result.Confirmation != nil || len(result.Actions) == 0 || result.Actions[0].Type != Move || result.Actions[0].Status != store.Completed {
 				t.Errorf("✗ permitted move failed: %+v, %v", result, err)
 			}
 
-			if occupied {
-				if len(result.Actions) != 2 {
+			if consent != "free path" {
+				if len(result.Actions) != 2 || result.Actions[1].Type != Delete || result.Actions[1].Status != store.Completed {
 					t.Errorf("✗ occupying delete omitted: %+v", result)
 				} else {
 					assertFile(t, filepath.Join(home, "trash", result.Actions[1].TrashID), "occupying contents")
+					assertRecorded(t, result.Actions...)
 				}
 			} else if len(result.Actions) != 1 || result.Actions[0].BlockerID != 0 {
 				t.Errorf("✗ ordinary move created an unnecessary pair: %+v", result)
@@ -561,9 +581,12 @@ func TestMoveConsent(t *testing.T) {
 // Test class: Core.
 // Test kind: Permanent.
 // What is under test:
-// Two overwrite requests to one destination create distinct deletes. In either
-// approval order, each move preserves the item actually occupying its destination
-// and the last approved source becomes the destination's contents.
+// Two replacing moves to one protected destination create distinct pending
+// deletes of the same occupant. In either order, approving the first delete
+// puts the occupant in trash and that pair's source at the destination.
+// Approving the other delete then returns the changed-item error: the
+// destination keeps the first pair's contents, the other source stays, and
+// both actions of the other pair stay pending.
 func TestIndependentMoves(t *testing.T) {
 	for _, reverse := range []bool{false, true} {
 		t.Run("reverse="+strconv.FormatBool(reverse), func(t *testing.T) {
@@ -584,7 +607,7 @@ func TestIndependentMoves(t *testing.T) {
 				source := filepath.Join(home, name)
 				writeFile(t, source, name)
 
-				result, err := Run(t.Context(), &Request{Command: Move, Source: source, Destination: destination, Reason: "replace", Overwrite: true, Force: true})
+				result, err := Run(t.Context(), &Request{Command: Move, Source: source, Destination: destination, Reason: "replace", Force: true})
 				if err != nil || len(result.Actions) != 2 {
 					t.Errorf("✗ independent pair missing: %+v, %v", result, err)
 
@@ -603,31 +626,38 @@ func TestIndependentMoves(t *testing.T) {
 				order = []int{1, 0}
 			}
 
-			occupyingContents := "original occupant"
+			approvedMove, approvedDelete := pairs[order[0]].Actions[0], pairs[order[0]].Actions[1]
 
-			for _, index := range order {
-				moved, deleted := pairs[index].Actions[0], pairs[index].Actions[1]
-
-				result, err := Run(t.Context(), &Request{Command: Dispose, ID: strconv.FormatInt(deleted.ID, 10), Decision: store.ApproveDecision})
-				if err != nil || len(result.Actions) != 2 {
-					t.Errorf("✗ pair did not complete: %+v, %v", result, err)
-				}
-
-				assertUniqueResults(t, result)
-				assertFile(t, filepath.Join(home, "trash", deleted.TrashID), occupyingContents)
-				occupyingContents = filepath.Base(moved.Source)
-				assertFile(t, destination, occupyingContents)
-				assertAbsent(t, moved.Source)
+			result, err := Run(t.Context(), &Request{Command: Dispose, ID: strconv.FormatInt(approvedDelete.ID, 10), Decision: store.ApproveDecision})
+			if err != nil || len(result.Actions) != 2 {
+				t.Errorf("✗ pair did not complete: %+v, %v", result, err)
 			}
 
+			assertUniqueResults(t, result)
+			assertFile(t, filepath.Join(home, "trash", approvedDelete.TrashID), "original occupant")
+			assertFile(t, destination, filepath.Base(approvedMove.Source))
+			assertAbsent(t, approvedMove.Source)
+
+			waitingMove, waitingDelete := pairs[order[1]].Actions[0], pairs[order[1]].Actions[1]
+
+			refused, err := Run(t.Context(), &Request{Command: Dispose, ID: strconv.FormatInt(waitingDelete.ID, 10), Decision: store.ApproveDecision})
+			if !errors.Is(err, errs.ErrFileChanged) {
+				t.Errorf("✗ approval for an occupant that was replaced: %+v, %v", refused, err)
+			}
+
+			assertFile(t, destination, filepath.Base(approvedMove.Source))
+			assertFile(t, waitingMove.Source, filepath.Base(waitingMove.Source))
+			assertAbsent(t, filepath.Join(home, "trash", waitingDelete.TrashID))
+			assertRecorded(t, waitingMove, waitingDelete)
+
 			if !t.Failed() {
-				t.Log("✓ independent replacements preserve each displaced item")
+				t.Log("✓ an independent replacement applies only to the occupant of its request")
 			}
 		})
 	}
 
 	if !t.Failed() {
-		t.Log("✓ either approval order preserves both displaced items")
+		t.Log("✓ either approval order replaces the requested occupant once")
 	}
 }
 
@@ -756,7 +786,140 @@ func TestUnfollowedLinks(t *testing.T) {
 	}
 }
 
-// TestPreparationStatus verifies invariant #11: Approval status.
+// TestMoveIntoDirectory verifies invariant #11: Directory destinations.
+// Test class: Core.
+// Test kind: Permanent.
+// What is under test:
+// A file moved to the directory above its own directory, named with a trailing
+// separator, and a file moved to a directory named without one, each land
+// inside that directory under the file's own name, and the action records that
+// path. Restoring each action returns the file to its source. When the
+// directory already holds an item of that name, the question names that item
+// alone; with force that item goes to trash, its neighbors stay, and the file
+// takes its place. A protected file moved to a directory waits with the same
+// recorded path, and its approval puts the file there. A file moved to the
+// directory that already holds it, and a directory moved into its own
+// contents, fail with the overlap error and change neither files nor history.
+// A directory and a symbolic link moved to an existing directory each ask
+// about that directory itself.
+func TestMoveIntoDirectory(t *testing.T) {
+	homeDirectory := configuredHome(t, 30)
+
+	home, err := filepath.EvalSymlinks(homeDirectory)
+	if err != nil {
+		t.Fatalf("💣 resolve fixture home: %v", err)
+	}
+
+	folder, neighbor := filepath.Join(home, "shulem"), filepath.Join(home, "shulem", "neighbor.txt")
+	deepFile, document := filepath.Join(folder, "deep", "zzz.txt"), filepath.Join(home, "doc.txt")
+
+	writeFile(t, deepFile, "deep contents")
+	writeFile(t, document, "document contents")
+	writeFile(t, neighbor, "neighbor contents")
+
+	for _, testCase := range []struct{ source, destination, recorded, contents string }{
+		{deepFile, folder + string(filepath.Separator), filepath.Join(folder, "zzz.txt"), "deep contents"},
+		{document, folder, filepath.Join(folder, "doc.txt"), "document contents"},
+	} {
+		moved := performAction(t, Request{Command: Move, Source: testCase.source, Destination: testCase.destination, Reason: "file into directory"})
+		if moved.Status != store.Completed || moved.Destination != testCase.recorded {
+			t.Errorf("✗ recorded destination: %+v; want %q", moved, testCase.recorded)
+		}
+
+		assertFile(t, testCase.recorded, testCase.contents)
+		assertAbsent(t, testCase.source)
+
+		if restored := performAction(t, Request{Command: Restore, ID: strconv.FormatInt(moved.ID, 10)}); restored.Status != store.Restored || restored.Destination != testCase.recorded {
+			t.Errorf("✗ restore did not use the recorded path: %+v", restored)
+		}
+
+		assertFile(t, testCase.source, testCase.contents)
+		assertAbsent(t, testCase.recorded)
+	}
+
+	occupant := filepath.Join(folder, "doc.txt")
+	writeFile(t, occupant, "occupying contents")
+
+	request := Request{Command: Move, Source: document, Destination: folder, Reason: "replace one item"}
+
+	question, err := Run(t.Context(), &request)
+	if !errors.Is(err, errs.ErrConfirmation) || question.Confirmation == nil || question.Confirmation.Path != occupant {
+		t.Errorf("✗ collision did not name the item inside the directory: %+v, %v", question, err)
+	}
+
+	request.Force = true
+
+	replaced, err := Run(t.Context(), &request)
+	if err != nil || len(replaced.Actions) != 2 || replaced.Actions[0].Destination != occupant || replaced.Actions[1].Source != occupant || replaced.Actions[1].Status != store.Completed {
+		t.Errorf("✗ replacement of the item inside the directory: %+v, %v", replaced, err)
+	} else {
+		assertFile(t, filepath.Join(home, "trash", replaced.Actions[1].TrashID), "occupying contents")
+	}
+
+	assertFile(t, occupant, "document contents")
+	assertFile(t, neighbor, "neighbor contents")
+	assertFile(t, deepFile, "deep contents")
+
+	protected := filepath.Join(home, "protected.txt")
+	writeFile(t, protected, "protected contents")
+	writeConfig(t, home, fmt.Sprintf("trash-path = %q\nrequire-review = [%q]\n", filepath.Join(home, "trash"), protected))
+
+	pending := performAction(t, Request{Command: Move, Source: protected, Destination: folder, Reason: "reviewed file into directory"})
+	if pending.Status != store.Pending || pending.Destination != filepath.Join(folder, "protected.txt") {
+		t.Errorf("✗ pending move did not record the path inside the directory: %+v", pending)
+	}
+
+	assertFile(t, protected, "protected contents")
+
+	if approved := performAction(t, Request{Command: Dispose, ID: strconv.FormatInt(pending.ID, 10), Decision: store.ApproveDecision}); approved.Status != store.Completed || approved.Destination != pending.Destination {
+		t.Errorf("✗ approval did not use the recorded path: %+v", approved)
+	}
+
+	assertFile(t, filepath.Join(folder, "protected.txt"), "protected contents")
+	assertAbsent(t, protected)
+
+	otherFolder, link := filepath.Join(home, "other"), filepath.Join(home, "link")
+	writeFile(t, filepath.Join(otherFolder, "inside.txt"), "other contents")
+
+	if err = os.Symlink(neighbor, link); err != nil {
+		t.Fatalf("💣 fixture link: %v", err)
+	}
+
+	history, err := Run(t.Context(), &Request{Command: List})
+	if err != nil {
+		t.Fatalf("💣 inspect history: %v", err)
+	}
+
+	for _, overlap := range []Request{
+		{Command: Move, Source: deepFile, Destination: filepath.Dir(deepFile), Reason: "file to its own directory"},
+		{Command: Move, Source: folder, Destination: filepath.Dir(deepFile), Reason: "directory into its own contents"},
+	} {
+		if refused, err := Run(t.Context(), &overlap); !errors.Is(err, errs.ErrFileOverlap) || refused.Confirmation != nil || len(refused.Actions) != 0 {
+			t.Errorf("✗ %s was not refused as an overlap: %+v, %v", overlap.Reason, refused, err)
+		}
+	}
+
+	for _, source := range []string{otherFolder, link} {
+		question, err = Run(t.Context(), &Request{Command: Move, Source: source, Destination: folder, Reason: "replace the directory"})
+		if !errors.Is(err, errs.ErrConfirmation) || question.Confirmation == nil || question.Confirmation.Path != folder {
+			t.Errorf("✗ %q moved to a directory did not ask about the directory: %+v, %v", source, question, err)
+		}
+	}
+
+	if unchanged, err := Run(t.Context(), &Request{Command: List}); err != nil || !reflect.DeepEqual(unchanged.Actions, history.Actions) {
+		t.Errorf("✗ refused and unanswered moves changed history: %v", err)
+	}
+
+	assertFile(t, deepFile, "deep contents")
+	assertFile(t, filepath.Join(otherFolder, "inside.txt"), "other contents")
+	assertFile(t, neighbor, "neighbor contents")
+
+	if !t.Failed() {
+		t.Log("✓ a file moved to a directory lands inside it, and that path serves every later step")
+	}
+}
+
+// TestPreparationStatus verifies invariant #12: Approval status.
 // Test class: Expanded.
 // Test layer: Coverage.
 // Test kind: Permanent.
@@ -776,14 +939,14 @@ func TestPreparationStatus(t *testing.T) {
 
 		request := Request{Command: command, Source: source, Destination: filepath.Join(home, "destination"), Reason: "remove obsolete file"}
 
-		action, _, err := prepareAction(&request, home, settings)
+		action, _, err := prepareAction(&request, home, &settings)
 		if err != nil || action.Status != 0 || action.InProgress || action.ReviewRule != "" {
 			t.Errorf("✗ ordinary %s waits for approval: %+v, %v", command, action, err)
 		}
 
 		settings.RequireReview = []string{source}
 
-		action, _, err = prepareAction(&request, home, settings)
+		action, _, err = prepareAction(&request, home, &settings)
 		if err != nil || action.Status != store.Pending || action.InProgress || action.ReviewRule != source {
 			t.Errorf("✗ protected %s does not await approval: %+v, %v", command, action, err)
 		}
@@ -796,7 +959,7 @@ func TestPreparationStatus(t *testing.T) {
 	}
 }
 
-// TestReviewNotification verifies invariant #12: Request notifications.
+// TestReviewNotification verifies invariant #13: Request notifications.
 // Test class: Expanded.
 // Test layer: Coverage.
 // Test kind: Permanent.
@@ -848,7 +1011,7 @@ func TestReviewNotification(t *testing.T) {
 	}
 }
 
-// TestMalformedRule verifies invariant #13: Malformed rules.
+// TestMalformedRule verifies invariant #14: Malformed rules.
 // Test class: Expanded.
 // Test layer: Coverage.
 // Test kind: Permanent.
@@ -878,8 +1041,8 @@ func TestMalformedRule(t *testing.T) {
 	}{
 		{Request{Command: Delete, Source: notes, Reason: "remove"}, []string{"[abc"}},
 		{Request{Command: Delete, Source: keyFile, Reason: "remove"}, []string{"*.pem"}},
-		{Request{Command: Move, Source: notes, Destination: keyFile, Reason: "replace", Overwrite: true, Force: true}, []string{"[abc", "*.pem"}},
-		{Request{Command: Restore, ID: strconv.FormatInt(deleted.ID, 10), Overwrite: true, Force: true}, []string{"[abc"}},
+		{Request{Command: Move, Source: notes, Destination: keyFile, Reason: "replace", Force: true}, []string{"[abc", "*.pem"}},
+		{Request{Command: Restore, ID: strconv.FormatInt(deleted.ID, 10), Force: true}, []string{"[abc"}},
 	} {
 		result, err := Run(t.Context(), &testCase.request)
 		if err == nil || !errors.Is(err, errs.ErrRuleMalformed) || !strings.Contains(err.Error(), strconv.Quote("[abc")) {
@@ -907,6 +1070,118 @@ func TestMalformedRule(t *testing.T) {
 
 	if !t.Failed() {
 		t.Log("✓ a malformed rule holds every request and is reported with it")
+	}
+}
+
+// TestNotificationPreference verifies invariant #15: Notification preference.
+// Test class: Expanded.
+// Test layer: Coverage.
+// Test kind: Permanent.
+// What is under test:
+// Three requests each save pending actions: a protected delete, a replacing
+// move whose source and occupant are both protected, and a restore onto a
+// protected occupant. With cli-no-notify omitted or false, each request pushes
+// the ID of every pending action it saved, whether or not the command line
+// made it. With cli-no-notify true, the requests from the command line push
+// nothing, also when their requester is named "GUI", and the same requests
+// from another caller push as before. In every run the saved actions are
+// pending under their review rules and every file stays in place. A
+// foreground restore from another caller pushes nothing for its pending
+// occupying delete under either preference, while a delete from that caller
+// still pushes its ID.
+func TestNotificationPreference(t *testing.T) {
+	for _, preference := range []string{"", "cli-no-notify = false\n", "cli-no-notify = true\n"} {
+		for _, fromCommandLine := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%q/cli=%t", preference, fromCommandLine), func(t *testing.T) {
+				home := configuredHome(t, 30)
+				protected, moving, destination, original := filepath.Join(home, "protected"), filepath.Join(home, "moving"), filepath.Join(home, "destination"), filepath.Join(home, "original")
+
+				writeFile(t, original, "original contents")
+				deleted := performAction(t, Request{Command: Delete, Source: original, Reason: "retain original"})
+
+				for _, path := range []string{protected, moving, destination, original} {
+					writeFile(t, path, "kept contents")
+				}
+
+				writeConfig(t, home, fmt.Sprintf("trash-path = %q\nrequire-review = [%q, %q, %q, %q]\n%s", filepath.Join(home, "trash"), protected, moving, destination, original, preference))
+
+				listener := notificationReceiver(t, home)
+				isPushed := !fromCommandLine || preference != "cli-no-notify = true\n"
+
+				for _, request := range []Request{
+					{Command: Delete, Source: protected, Reason: "remove", Requester: "GUI"},
+					{Command: Move, Source: moving, Destination: destination, Reason: "replace", Requester: "GUI", Force: true},
+					{Command: Restore, ID: strconv.FormatInt(deleted.ID, 10), Force: true},
+				} {
+					request.CLI = fromCommandLine
+
+					result, err := Run(t.Context(), &request)
+					if (err != nil) != (request.Command == Restore) || (request.Command == Restore && !errors.Is(err, errs.ErrRestorePending)) || len(result.Actions) == 0 {
+						t.Errorf("✗ %s: %+v, %v", request.Command, result, err)
+
+						continue
+					}
+
+					var pushedIDs []int64
+
+					for _, action := range result.Actions {
+						if action.Status != store.Pending || action.ReviewRule == "" {
+							t.Errorf("✗ %s saved an action that is not under review: %+v", request.Command, action)
+						}
+
+						if isPushed {
+							pushedIDs = append([]int64{action.ID}, pushedIDs...)
+						}
+					}
+
+					assertActionNotifications(t, listener, pushedIDs)
+				}
+
+				for _, path := range []string{protected, moving, destination, original} {
+					assertFile(t, path, "kept contents")
+				}
+
+				if !t.Failed() {
+					t.Log("✓ pending actions are pushed as the preference says")
+				}
+			})
+		}
+	}
+
+	for _, preference := range []string{"cli-no-notify = false\n", "cli-no-notify = true\n"} {
+		t.Run("foreground/"+preference, func(t *testing.T) {
+			home := configuredHome(t, 30)
+			protected, original := filepath.Join(home, "protected"), filepath.Join(home, "original")
+
+			writeFile(t, original, "original contents")
+			deleted := performAction(t, Request{Command: Delete, Source: original, Reason: "retain original"})
+
+			writeFile(t, original, "occupying contents")
+			writeFile(t, protected, "protected contents")
+			writeConfig(t, home, fmt.Sprintf("trash-path = %q\nrequire-review = [%q, %q]\n%s", filepath.Join(home, "trash"), protected, original, preference))
+
+			listener := notificationReceiver(t, home)
+
+			blocked, err := runConfirmed(t, Request{Command: Restore, ID: strconv.FormatInt(deleted.ID, 10), Foreground: true})
+			if !errors.Is(err, errs.ErrRestorePending) || len(blocked.Actions) != 1 || blocked.Actions[0].Status != store.Pending {
+				t.Errorf("✗ foreground restore: %+v, %v", blocked, err)
+			}
+
+			assertActionNotifications(t, listener, nil)
+
+			pending := performAction(t, Request{Command: Delete, Source: protected, Reason: "remove", Foreground: true})
+			assertActionNotifications(t, listener, []int64{pending.ID})
+			assertFile(t, original, "occupying contents")
+			assertFile(t, protected, "protected contents")
+
+			if !t.Failed() {
+				t.Log("✓ a foreground restore keeps only its own occupying delete from the notifier")
+			}
+		})
+	}
+
+	if !t.Failed() {
+		t.Log("✓ the notification preference applies to the command line alone")
 	}
 }
 
@@ -947,6 +1222,7 @@ func pendingPair(t *testing.T, protected bool) (string, store.Action, store.Acti
 	}
 
 	deleted := store.Action{Type: Delete, Status: store.Pending, Source: destination, TrashPath: filepath.Join(home, "trash"), TrashID: "occupant", Reason: "replace", Operation: Delete, ReviewRule: destination}
+	moved.ObservedSource, deleted.ObservedSource = observeSource(t, source), observeSource(t, destination)
 
 	history, err := store.Open(t.Context(), filepath.Join(home, config.Directory, config.Database))
 	if err != nil {
@@ -959,6 +1235,20 @@ func pendingPair(t *testing.T, protected bool) (string, store.Action, store.Acti
 	}
 
 	return home, moved, deleted
+}
+
+// observeSource returns the observation of the item at the path, as a request
+// for that item records it.
+// Test class: Core: Helper.
+func observeSource(t *testing.T, path string) *filesystem.ObservedItem {
+	t.Helper()
+
+	observed, err := filesystem.ObserveItem(path)
+	if err != nil {
+		t.Fatalf("💣 observe %q: %v", path, err)
+	}
+
+	return &observed
 }
 
 // assertRecorded checks complete persisted actions against their earlier states.

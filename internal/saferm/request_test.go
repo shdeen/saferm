@@ -4,7 +4,7 @@ package saferm
 //  1. Configuration selection: An active file replaces embedded defaults, except that an omitted trash path or retention period takes the embedded one.
 //  2. Configuration setup: Existing files survive without confirmed reset.
 //  3. Recoverable deletion: Deletion stores unique identities and restore uses the current trash directory.
-//  4. Reversible movement: Moves preserve contents, refuse replacement, and restore to the source.
+//  4. Reversible movement: Moves preserve contents, and a restore to an occupied source asks before a recoverable replacement.
 //  5. Source review: Matching sources wait for approval or denial.
 //  6. History inspection: Filtering and inspection preserve complete action information.
 //  7. Permanent disposal: Purge targets deleted items only and reports missing items.
@@ -198,8 +198,9 @@ func TestDeleteRestore(t *testing.T) {
 // Test class: Core.
 // Test kind: Permanent.
 // What is under test:
-// A moved directory retains its nested file, refuses an occupied source on restore,
-// requests confirmation for overwrite, and preserves the occupant with overwrite plus force.
+// A moved directory retains its nested file. Restoring it to an occupied
+// source asks for confirmation and changes nothing, and the same restore with
+// force preserves the occupant in trash and returns the directory.
 func TestMoveRestore(t *testing.T) {
 	home := configuredHome(t, 30)
 	source, destination := filepath.Join(home, "source"), filepath.Join(home, "destination")
@@ -209,21 +210,15 @@ func TestMoveRestore(t *testing.T) {
 	assertFile(t, filepath.Join(destination, "nested", "file"), "payload")
 	writeFile(t, source, "occupant")
 
-	_, err := Run(t.Context(), &Request{Command: "restore", ID: strconv.FormatInt(action.ID, 10), Force: true})
-	if err == nil {
-		t.Error("✗ force alone replaced source")
+	result, err := Run(t.Context(), &Request{Command: "restore", ID: strconv.FormatInt(action.ID, 10)})
+	if !errors.Is(err, errs.ErrConfirmation) || result.Confirmation == nil || result.Confirmation.Path != action.Source || result.Confirmation.DefaultYes {
+		t.Errorf("✗ occupied restore did not ask about its source: %+v, %v", result, err)
 	}
 
 	assertFile(t, source, "occupant")
+	assertFile(t, filepath.Join(destination, "nested", "file"), "payload")
 
-	result, _ := Run(t.Context(), &Request{Command: "restore", ID: strconv.FormatInt(action.ID, 10), Overwrite: true})
-	if result.Confirmation == nil {
-		t.Error("✗ overwrite did not request confirmation")
-	}
-
-	assertFile(t, source, "occupant")
-
-	result, err = Run(t.Context(), &Request{Command: "restore", ID: strconv.FormatInt(action.ID, 10), Overwrite: true, Force: true})
+	result, err = Run(t.Context(), &Request{Command: "restore", ID: strconv.FormatInt(action.ID, 10), Force: true})
 	if err != nil || len(result.Actions) != 2 {
 		t.Errorf("✗ recoverable replacement: %+v, %v", result, err)
 	} else {
@@ -519,6 +514,22 @@ func assertAbsent(t *testing.T, path string) {
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
 		t.Errorf("✗ path %q not absent: %v", path, err)
 	}
+}
+
+// runConfirmed runs the request and, when it asks for confirmation, runs it
+// again as confirmed for the occupant of the question.
+// Test class: Core: Helper.
+func runConfirmed(t *testing.T, request Request) (Result, error) {
+	t.Helper()
+
+	result, err := Run(t.Context(), &request)
+	if errors.Is(err, errs.ErrConfirmation) && result.Confirmation != nil {
+		request.Confirmed, request.ConfirmedOccupant = true, result.Confirmation.Occupant
+
+		return Run(t.Context(), &request)
+	}
+
+	return result, err
 }
 
 // Test class: Core: Helper.

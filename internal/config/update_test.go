@@ -16,6 +16,7 @@ import (
 //  2. Invalid settings: Invalid directory or retention edits do not alter the configuration.
 //  3. Directory validation: Only existing directories are accepted, including home-relative paths.
 //  4. Replaced values on save: Saving a change writes the embedded values in place of values that can't be applied.
+//  5. Preference persistence: Saving changes only the preferences that the save supplies, and a saved zero or false is still zero or false after a reload.
 
 // TestUpdate verifies invariant #1: Settings persistence.
 // Test class: Expanded.
@@ -27,7 +28,7 @@ func TestUpdate(t *testing.T) {
 	homeDirectory := t.TempDir()
 	retentionDays := 42
 
-	settings, err := Update(context.Background(), homeDirectory, Settings{RetainPeriod: &retentionDays})
+	settings, err := Update(context.Background(), homeDirectory, &Settings{RetainPeriod: &retentionDays})
 	if err != nil {
 		t.Fatalf("💣 update failed: %v", err)
 	}
@@ -44,7 +45,7 @@ func TestUpdate(t *testing.T) {
 	trashDirectory := t.TempDir()
 	reviewPaths := []string{"", "any value", "**/.git/", "any value"}
 
-	_, err = Update(context.Background(), homeDirectory, Settings{TrashPath: &trashDirectory, RequireReview: reviewPaths})
+	_, err = Update(context.Background(), homeDirectory, &Settings{TrashPath: &trashDirectory, RequireReview: reviewPaths})
 	if err != nil {
 		t.Fatalf("💣 update failed: %v", err)
 	}
@@ -58,7 +59,7 @@ func TestUpdate(t *testing.T) {
 		t.Errorf("✗ edits did not survive reload: %#v", settings)
 	}
 
-	settings, err = Update(context.Background(), homeDirectory, Settings{RequireReview: []string{}})
+	settings, err = Update(context.Background(), homeDirectory, &Settings{RequireReview: []string{}})
 	if err != nil || len(settings.RequireReview) != 0 {
 		t.Errorf("✗ clearing review paths: %#v, %v", settings, err)
 	}
@@ -83,7 +84,7 @@ func TestUpdateRejectsInvalidSettings(t *testing.T) {
 
 	invalidRetention := -1
 	for _, changes := range []Settings{{TrashPath: &missingDirectory}, {RetainPeriod: &invalidRetention}} {
-		if _, err := Update(context.Background(), homeDirectory, changes); !errors.Is(err, errs.ErrConfigInvalid) {
+		if _, err := Update(context.Background(), homeDirectory, &changes); !errors.Is(err, errs.ErrConfigInvalid) {
 			t.Errorf("✗ invalid setting accepted: %v", err)
 		}
 	}
@@ -154,7 +155,7 @@ func TestUpdateReplacesInvalidValues(t *testing.T) {
 
 	reviewPaths := []string{"**/.git/"}
 
-	saved, err := Update(context.Background(), homeDirectory, Settings{RequireReview: reviewPaths})
+	saved, err := Update(context.Background(), homeDirectory, &Settings{RequireReview: reviewPaths})
 	if err != nil {
 		t.Fatalf("✗ update: %v", err)
 	}
@@ -176,5 +177,74 @@ func TestUpdateReplacesInvalidValues(t *testing.T) {
 
 	if !t.Failed() {
 		t.Log("✓ saving writes applicable values")
+	}
+}
+
+// TestUpdatePreferences verifies invariant #5: Preference persistence.
+// Test class: Expanded.
+// Test layer: Coverage.
+// Test kind: Permanent.
+// What is under test:
+// Saving a list limit and a notification preference stores both. Saving only
+// a retention period afterwards leaves both as saved, in the returned settings
+// and after a reload. Saving a limit of zero and a preference of false stores
+// zero and false, which a later save of only the review rules also leaves in
+// place. A negative list limit is refused and leaves the file unchanged.
+func TestUpdatePreferences(t *testing.T) {
+	homeDirectory := t.TempDir()
+	listLimit, noNotify := 5, true
+
+	if _, err := Update(context.Background(), homeDirectory, &Settings{ListLimit: &listLimit, CLINoNotify: &noNotify}); err != nil {
+		t.Fatalf("💣 save preferences: %v", err)
+	}
+
+	retentionDays := 12
+
+	saved, err := Update(context.Background(), homeDirectory, &Settings{RetainPeriod: &retentionDays})
+	if err != nil {
+		t.Errorf("✗ save retention alone: %v", err)
+	}
+
+	reloaded, err := Load(homeDirectory)
+	if err != nil {
+		t.Errorf("✗ reload: %v", err)
+	}
+
+	for _, settings := range []Settings{saved, reloaded} {
+		if settings.ListLimit == nil || *settings.ListLimit != listLimit || settings.CLINoNotify == nil || *settings.CLINoNotify != noNotify || settings.RetainPeriod == nil || *settings.RetainPeriod != retentionDays {
+			t.Errorf("✗ an omitted preference changed: %v, %v, %v", settings.ListLimit, settings.CLINoNotify, settings.RetainPeriod)
+		}
+	}
+
+	zeroLimit, notify := 0, false
+	if _, err = Update(context.Background(), homeDirectory, &Settings{ListLimit: &zeroLimit, CLINoNotify: &notify}); err != nil {
+		t.Errorf("✗ save zero and false: %v", err)
+	}
+
+	if _, err = Update(context.Background(), homeDirectory, &Settings{RequireReview: []string{"**/.git/"}}); err != nil {
+		t.Errorf("✗ save review rules alone: %v", err)
+	}
+
+	reloaded, err = Load(homeDirectory)
+	if err != nil || reloaded.ListLimit == nil || *reloaded.ListLimit != 0 || reloaded.CLINoNotify == nil || *reloaded.CLINoNotify || reloaded.InvalidListLimit != "" || reloaded.InvalidCLINoNotify != "" {
+		t.Errorf("✗ zero and false did not survive: %v, %v, %v", reloaded.ListLimit, reloaded.CLINoNotify, err)
+	}
+
+	document, err := os.ReadFile(filepath.Join(homeDirectory, Directory, Filename))
+	if err != nil {
+		t.Fatalf("💣 read configuration: %v", err)
+	}
+
+	negativeLimit := -1
+	if _, err = Update(context.Background(), homeDirectory, &Settings{ListLimit: &negativeLimit}); !errors.Is(err, errs.ErrConfigInvalid) {
+		t.Errorf("✗ negative list limit accepted: %v", err)
+	}
+
+	if unchanged, err := os.ReadFile(filepath.Join(homeDirectory, Directory, Filename)); err != nil || string(unchanged) != string(document) {
+		t.Errorf("✗ a refused limit changed the file: %q, %v", unchanged, err)
+	}
+
+	if !t.Failed() {
+		t.Log("✓ a save changes only the preferences it supplies")
 	}
 }

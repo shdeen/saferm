@@ -52,6 +52,27 @@ tasks:
       - npm --prefix frontend test
       - npm --prefix frontend run format:check
       - task: frontend
+  test:desktop:
+    desc: Run the desktop checks in a browser against a server-mode build (macOS and Linux; needs python3 3.11 or newer)
+    platforms: [darwin, linux]
+    preconditions:
+      - sh: python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'
+        msg: The desktop checks need Python 3.11 or newer as python3.
+    vars:
+      # The virtual environment with Playwright is kept between runs, outside the checkout.
+      # Playwright keeps the Chromium that it installs in its own per-user browser cache.
+      CHECKS_ENV: '{{.CHECKS_ENV | default "$HOME/.cache/saferm/desktop-checks"}}'
+      CHECKS_DIR:
+        sh: mktemp -d
+    cmds:
+      - task: frontend
+      - go build -tags server -o "{{.CHECKS_DIR}}/saferm-app-server" ./cmd/saferm-app
+      - go build -o "{{.CHECKS_DIR}}/saferm" ./cmd/saferm
+      - python3 -m venv "{{.CHECKS_ENV}}"
+      - '"{{.CHECKS_ENV}}/bin/python" -m pip install --quiet --requirement scripts/requirements.txt'
+      - '"{{.CHECKS_ENV}}/bin/python" -m playwright install chromium'
+      - '"{{.CHECKS_ENV}}/bin/python" -B scripts/desktop-checks.py "{{.CHECKS_DIR}}/saferm-app-server" "{{.CHECKS_DIR}}/saferm" "{{.CHECKS_DIR}}/desktop" README.md'
+      - 'echo "Test directory kept for inspection: {{.CHECKS_DIR}}"'
   build:
     desc: Build the desktop app, SafeRM Notify, and CLI for this operating system and architecture
     cmds:
