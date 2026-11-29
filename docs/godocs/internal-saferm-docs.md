@@ -51,6 +51,7 @@ Note: the fields are listed by their Go names. The generated TypeScript bindings
 
 - Prompt: the question template without a terminal answer hint; it may refer to .Path, .MoveID, and .BlockerID
 - Path: the item that would be replaced
+- Occupant: the item that a move or restore would replace, as it was observed for this question; the caller returns it in Request.ConfirmedOccupant with its confirmation. Nil for other questions
 - DefaultYes: whether an empty answer gives consent
 - MoveID: the move named by a combined decision, or zero for other questions
 - BlockerID: that move's occupying delete, or zero for other questions
@@ -62,6 +63,8 @@ type Confirmation struct {
     DefaultYes bool   `json:"defaultYes"`
     MoveID     int64  `json:"moveID,omitempty"`
     BlockerID  int64  `json:"blockerID,omitempty"`
+
+    Occupant *filesystem.ObservedItem `json:"occupant,omitempty"`
 }
 ```
 
@@ -76,35 +79,39 @@ Request names one command and supplies its inputs.
 - Decision: store.ApproveDecision or store.DenyDecision, for dispose
 - Type: the action type that list returns, or empty for both types
 - Status: the status name or code that list returns, or empty for every status
-- Overwrite: whether move or restore may replace an occupant through a recoverable delete
-- Force: whether move or restore skips replacement confirmation; review still applies
+- Force: whether move or restore replaces an occupant, through a recoverable delete, without asking for confirmation; review still applies
 - Orphans: whether cleanup also deletes records whose files are missing
 - Default: whether config returns the embedded defaults instead of the loaded settings
 - Setup: whether config installs the default configuration file
 - Reset: whether that installation may replace an existing configuration file
 - Confirmed: whether the caller confirmed the Confirmation that an earlier Run returned
+- ConfirmedOccupant: the Occupant of the Confirmation that the caller confirmed; a confirmed move or restore replaces the item at its target only while that item still matches it
+- CLI: whether the command line made the request; the cli\-no\-notify setting then keeps the pending actions that the request saves from being pushed to SafeRM Notify
+- Foreground: whether the caller of a restore shows its outcome to the user itself, so that the pending occupying delete that the restore saves is not pushed to SafeRM Notify
 
 ```go
 type Request struct {
-    ExtraArguments []string
-    Command        string
-    Source         string
-    Destination    string
-    Reason         string
-    Requester      string
-    Description    string
-    ID             string
-    IDs            []string
-    Decision       string
-    Type           string
-    Status         string
-    Overwrite      bool
-    Force          bool
-    Orphans        bool
-    Default        bool
-    Setup          bool
-    Reset          bool
-    Confirmed      bool
+    ExtraArguments    []string
+    Command           string
+    Source            string
+    Destination       string
+    Reason            string
+    Requester         string
+    Description       string
+    ID                string
+    IDs               []string
+    Decision          string
+    Type              string
+    Status            string
+    Force             bool
+    Orphans           bool
+    Default           bool
+    Setup             bool
+    Reset             bool
+    Confirmed         bool
+    ConfirmedOccupant *filesystem.ObservedItem
+    CLI               bool
+    Foreground        bool
 }
 ```
 
@@ -142,7 +149,7 @@ type Result struct {
 func Run(ctx context.Context, request *Request) (result Result, resultErr error)
 ```
 
-Run validates and carries out one request and returns its result, which may accompany an error. Run does not modify the request. When the operation needs confirmation, Run changes nothing and returns ErrConfirmation with Result.Confirmation set; the caller proceeds by resubmitting the request with Confirmed set.
+Run validates and carries out one request and returns its result, which may accompany an error. Run does not modify the request. When the operation needs confirmation, Run changes nothing and returns ErrConfirmation with Result.Confirmation set; the caller proceeds by resubmitting the request with Confirmed set and, for a Confirmation that holds an Occupant, with that Occupant in ConfirmedOccupant. Run asks again when the item at the target is no longer that unchanged occupant.
 
 For every command except config, Run opens the history database in the SafeRM directory, creating it when it is absent.
 

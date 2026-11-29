@@ -17,13 +17,19 @@ Package filesystem owns path inspection and recoverable file transfers.
 - [func ExpandHome\(path, home string\) string](<#ExpandHome>)
 - [func Remove\(ctx context.Context, path string\) error](<#Remove>)
 - [func Resolve\(path, home string\) \(string, error\)](<#Resolve>)
+- [func ResolveMove\(source, destination string\) \(string, error\)](<#ResolveMove>)
 - [func Transfer\(ctx context.Context, source, destination string\) error](<#Transfer>)
 - [func closeTransfer\(file \*os.File, resultErr \*error\)](<#closeTransfer>)
+- [func containsFile\(directoryInfo os.FileInfo, candidate string\) bool](<#containsFile>)
 - [func copyDirectory\(ctx context.Context, source, destination string, mode os.FileMode\) error](<#copyDirectory>)
 - [func copyFile\(ctx context.Context, source, destination string, mode os.FileMode\) \(resultErr error\)](<#copyFile>)
 - [func copyItem\(ctx context.Context, source, destination string\) error](<#copyItem>)
 - [func crossDevice\(err error\) bool](<#crossDevice>)
+- [func inspectEntry\(path string\) \(identity string, entryInfo os.FileInfo, resultErr error\)](<#inspectEntry>)
 - [func renameExclusive\(source, destination string\) error](<#renameExclusive>)
+- [type ObservedItem](<#ObservedItem>)
+  - [func ObserveItem\(path string\) \(ObservedItem, error\)](<#ObserveItem>)
+  - [func \(item \*ObservedItem\) Matches\(later \*ObservedItem\) bool](<#ObservedItem.Matches>)
 - [type contextReader](<#contextReader>)
   - [func \(reader \*contextReader\) Read\(buffer \[\]byte\) \(int, error\)](<#contextReader.Read>)
 
@@ -46,7 +52,7 @@ const (
 func CheckTransfer(source, destination string, overwrite bool) (os.FileInfo, error)
 ```
 
-CheckTransfer verifies that the source can be transferred to the destination and returns the source's file information. It returns ErrFileOverlap when the two paths are the same or one contains the other, and ErrFileExists when the destination is occupied and overwriting is not allowed.
+CheckTransfer verifies that the source can be transferred to the destination and returns the source's file information. It returns ErrFileOverlap when the two paths are the same, when one contains the other, and when both name the same file, as two spellings do on a volume that ignores letter case and as two hard links do. A directory contains a path that reaches it under another name as well. It returns ErrFileExists when the destination is occupied by another item and overwriting is not allowed.
 
 <a name="Contains"></a>
 ## func Contains
@@ -93,6 +99,15 @@ func Resolve(path, home string) (string, error)
 
 Resolve returns the absolute form of a path, expanding a leading \~ to the home directory and resolving the symbolic links in its parent directories. A symbolic link in the final component stays unresolved, and trailing components that do not exist are kept as given. It returns ErrInputMissing for a blank path and ErrPathResolve when an existing parent is not a directory.
 
+<a name="ResolveMove"></a>
+## func ResolveMove
+
+```go
+func ResolveMove(source, destination string) (string, error)
+```
+
+ResolveMove returns the path that receives a moved source. A file moved to an existing directory, or to a symbolic link that points to one, is received by the item of the file's own name inside that directory. Every other move is received by the destination itself: a move to a path that is free or that holds a file, and a move of a directory, of a symbolic link, or of a source that cannot be inspected, which CheckTransfer reports. Both paths are resolved paths. ResolveMove changes no files.
+
 <a name="Transfer"></a>
 ## func Transfer
 
@@ -112,6 +127,15 @@ func closeTransfer(file *os.File, resultErr *error)
 ```
 
 closeTransfer closes the file and joins a failure to close it into the error that resultErr points to.
+
+<a name="containsFile"></a>
+## func containsFile
+
+```go
+func containsFile(directoryInfo os.FileInfo, candidate string) bool
+```
+
+containsFile reports whether the directory holds the candidate path at any depth. It compares the directory with each existing ancestor of the path as files, so it also recognizes a directory that the path reaches under another name: another spelling on a volume that ignores letter case, or a symbolic link.
 
 <a name="copyDirectory"></a>
 ## func copyDirectory
@@ -149,6 +173,15 @@ func crossDevice(err error) bool
 
 crossDevice reports whether a rename failed because the source and the destination are on different filesystems.
 
+<a name="inspectEntry"></a>
+## func inspectEntry
+
+```go
+func inspectEntry(path string) (identity string, entryInfo os.FileInfo, resultErr error)
+```
+
+inspectEntry returns the identity and the file information of the directory entry at the path, both read by one inspection that does not follow a symbolic link. The identity is the entry's device number and inode number.
+
 <a name="renameExclusive"></a>
 ## func renameExclusive
 
@@ -157,6 +190,45 @@ func renameExclusive(source, destination string) error
 ```
 
 renameExclusive renames the source to the destination and fails when the destination already exists.
+
+<a name="ObservedItem"></a>
+## type ObservedItem
+
+ObservedItem describes the item at a path as it was at one moment, so that a later observation of the path can tell whether the path still holds the same unchanged item.
+
+- Path: the path that was observed
+- Identity: the identity that the volume gives the item, which no other item on the volume has at the same time
+- Type: the item's type bits, which are zero for a regular file
+- ModifiedAt: the item's modification time, at the volume's precision
+- Size: the length in bytes of a regular file, and zero for any other item
+
+```go
+type ObservedItem struct {
+    Path       string      `json:"path"`
+    Identity   string      `json:"identity"`
+    Type       fs.FileMode `json:"type"`
+    ModifiedAt time.Time   `json:"modifiedAt"`
+    Size       int64       `json:"size"`
+}
+```
+
+<a name="ObserveItem"></a>
+### func ObserveItem
+
+```go
+func ObserveItem(path string) (ObservedItem, error)
+```
+
+ObserveItem returns the description of the item at the path. It inspects the directory entry itself, so it describes a symbolic link and not the item that the link points to. It returns ErrFileInspect when the path holds nothing or cannot be inspected.
+
+<a name="ObservedItem.Matches"></a>
+### func \(\*ObservedItem\) Matches
+
+```go
+func (item *ObservedItem) Matches(later *ObservedItem) bool
+```
+
+Matches reports whether the later observation describes the same unchanged item at the same path: every value of the two observations is equal.
 
 <a name="contextReader"></a>
 ## type contextReader

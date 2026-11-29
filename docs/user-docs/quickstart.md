@@ -2,10 +2,10 @@
 
 ## 1. Install SafeRM
 
-On macOS or Linux:
+On macOS, with Homebrew:
 
 ```sh
-curl -fsSL https://github.com/shdeen/saferm/releases/latest/download/install.sh | sh
+brew install --cask shdeen/tap/saferm
 ```
 
 On Windows, in PowerShell:
@@ -14,13 +14,19 @@ On Windows, in PowerShell:
 irm https://github.com/shdeen/saferm/releases/latest/download/install.ps1 | iex
 ```
 
-Then open SafeRM once from your applications menu. Its first launch sets the notifier to start when you log in. On macOS, approve the login item and notifications in System Settings if asked.
+On Linux:
 
-[Installation](installation.md) covers supported systems, package downloads, and installer options.
+```sh
+curl -fsSL https://github.com/shdeen/saferm/releases/latest/download/install.sh | sh
+```
+
+Then open SafeRM once from your applications menu. Its first launch sets SafeRM Notify to start when you log in. On macOS, approve the login item and notifications in System Settings if asked.
+
+[Install SafeRM](installation.md) covers supported systems, package downloads, and installer options.
 
 ## 2. Give `saferm` to your agent
 
-Add an instruction like this to your agent's instruction file, such as `AGENTS.md` or `CLAUDE.md`:
+Add this to your agent's instruction file, such as `AGENTS.md` or `CLAUDE.md`:
 
 ```markdown
 Use `saferm` for file deletes and moves. It keeps them recoverable.
@@ -28,41 +34,46 @@ Use `saferm` for file deletes and moves. It keeps them recoverable.
 - Delete: `saferm delete "<path>" "<reason>"`
 - Move: `saferm move "<source>" "<destination>" "<reason>"`
 - The reason should say why the change is needed.
-- A `pending` result means the path needs the user's approval. Report the action ID to the user.
+- A `pending` result exits with status 1 and means the path needs the user's approval. The request is already recorded: report the action ID to the user, and don't run it again.
 - Use `saferm help` for full usage instructions.
 ```
 
-See [Agent setup](agents.md) for more info on agent setup.
+[Agent setup](agents.md) covers recording which agent made a request, and blocking direct `rm` and `mv`.
 
-## 3. Review your agent's actions
+## 3. Delete a file and restore it
 
-In the desktop app, the **Operations** page lists every action with its path, reason, and requester, with pending requests first. A pending request has **Approve** and **Deny** buttons. A completed delete or move has **Restore**. The notifier also shows each pending request as a desktop notification with **Approve**, **Deny**, and **Review**.
-
-In the CLI, a pending request appears in `saferm list` with the status `pending`:
+Run a delete yourself, as your agent would. In a terminal, create a file and delete it with a reason:
 
 ```sh
-saferm list --status pending    # requests waiting for a decision
-saferm view <id>                # one action's details
-saferm dispose <id> approve     # or: saferm dispose <id> deny
-saferm restore <id>             # undo a delete or move
+echo "try" > saferm-try.txt
+saferm delete saferm-try.txt "Try SafeRM"
 ```
 
-## 4. Configure SafeRM
+The file is now in SafeRM's trash directory. In the desktop app, the **Operations** page lists the delete with its path and reason. To put the file back, select **Restore** on its row and confirm.
 
-SafeRM's settings live in `~/.saferm/config.toml`. Run `saferm config --setup` to write the file with the built-in values, then edit it. Alternatively, use the desktop app's **Settings** page, which saves each change as you make it.
+In the CLI, `saferm list` shows the same history, and `saferm restore <id>` restores an action by its ID.
 
-| Setting | What it does |
-| --- | --- |
-| `trash-path` | Directory that deleted items go to. Initially `~/.saferm/trash`. |
-| `retain-period` | Days that a resolved action stays in history before `saferm cleanup` can remove its record. It never erases items from trash. |
-| `require-review` | Review rules for sensitive items. Initially empty. A delete or move that affects an item a rule protects waits for your approval. See [Reviewing requests](review.md). |
+## 4. Hold a path for your approval
 
-`saferm config` shows the settings in effect. See [Configuration](configuration.md) for details.
+A review rule names items that SafeRM holds until you approve.
+
+1. In the desktop app, open **Settings**. Under **Paths requiring review**, select **Add** and type `saferm-try*` in the new row.
+2. In the terminal, delete the file again:
+
+   ```sh
+   saferm delete saferm-try.txt "Try a review rule"
+   ```
+
+   This time the request is recorded as pending. The command exits with status 1, and the file stays where it is.
+3. In the desktop app, find the pending request at the top of the **Operations** page, and select **Approve** on its row. SafeRM carries out the delete. SafeRM Notify also shows the request as a desktop notification, where you can approve or deny it.
+4. In **Settings**, select the `saferm-try*` row and select **Remove**. Then add rules for the paths that you want to protect, such as `.env*` or `**/.git/`.
+
+Without the desktop app, run `saferm config --setup` and add the rule to the `require-review` list in `~/.saferm/config.toml`. Then decide the request with `saferm dispose <id> approve` or `saferm dispose <id> deny`.
 
 ## Next
 
-- [How deletes and moves work](file-operations.md)
-- [Recovery and history](recovery.md)
-- `saferm help <command>` for any command's options
+- [Review requests](review.md) and [Review rules](review-rules.md): protect the paths that matter to you.
+- [Restore and clean up](recovery.md): restoring, permanent deletion, and history cleanup.
+- [Command line](cli.md): every command. `saferm help <command>` shows a command's options.
 
-Revised 2026-11-26
+Revised 2026-11-28

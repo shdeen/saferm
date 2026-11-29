@@ -18,7 +18,7 @@ Command saferm\-notify runs SafeRM Notify, the optional background program that 
 <a name="Service"></a>
 ## type Service
 
-Service shows a notification for each pending action that is pushed to SafeRM Notify, and carries out the response chosen on that notification.
+Service shows a notification for each pending action that is pushed to SafeRM Notify, and carries out the response chosen on that notification. What a response leaves for the user to see is shown by the GUI.
 
 ```go
 type Service struct {

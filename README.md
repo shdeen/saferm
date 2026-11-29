@@ -1,82 +1,67 @@
-
-![GitHub Actions Workflow Status](https://img.shields.io/github/actions/workflow/status/shdeen/saferm/desktop.yml?style=for-the-badge)
-![GitHub License](https://img.shields.io/github/license/shdeen/saferm?style=for-the-badge)
-
-<h1>
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="images/saferm-logo-horizontal-dark.svg">
-    <img src="images/saferm-logo-horizontal-light.svg" alt="SafeRM" width="400">
+    <img src="images/saferm-logo-horizontal-light.svg" alt="SafeRM" width="340">
   </picture>
-</h1>
+</p>
 
-[Overview](#overview) | [Demo](#demo) | [Install](#install) | [Agent Instructions](#agent-instructions) | [Monitor and restore](#monitor-and-restore) | [Configuration](#configuration) | [Recovery and permanent deletion](#recovery-and-permanent-deletion) | [Commands](#commands) | [Documentation](#documentation)
+<p align="center">
+  <b>Every file your coding agent deletes or moves stays recoverable.</b>
+</p>
+
+<p align="center">
+  SafeRM gives AI agents <code>saferm delete</code> and <code>saferm move</code> to use in place of <code>rm</code> and <code>mv</code>.<br>
+  Each action is recorded with the agent's reason, paths you protect wait for your approval, and what was deleted or moved can be put back.
+</p>
+
+<p align="center">
+  <a href="#overview"><b>Overview</b></a> &nbsp;·&nbsp;
+  <a href="#install"><b>Install</b></a> &nbsp;·&nbsp;
+  <a href="#agent-setup"><b>Agent setup</b></a> &nbsp;·&nbsp;
+  <a href="#review"><b>Review</b></a> &nbsp;·&nbsp;
+  <a href="#recovery"><b>Recovery</b></a> &nbsp;·&nbsp;
+  <a href="#command-line"><b>CLI</b></a> &nbsp;·&nbsp;
+  <a href="#documentation"><b>Documentation</b></a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/app-operations-dark.png">
+    <img src="images/app-operations-light.png" alt="The SafeRM desktop app: a list of deletes and moves requested by coding agents, two of them pending with Approve and Deny, the rest completed, denied, or restored">
+  </picture>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/github/actions/workflow/status/shdeen/saferm/desktop.yml" alt="Build status">
+  <img src="https://img.shields.io/github/license/shdeen/saferm" alt="License">
+</p>
 
 ## Overview
 
-SafeRM gives AI coding agents a safer alternative to `rm` and `mv`, with a dedicated agent "trash bin."
+1. **Your agent uses `saferm`.** It runs `saferm delete` or `saferm move` like any other shell command, and gives a reason.
+2. **Nothing is destroyed.** A deleted item goes to a trash folder. A move is recorded, and an item that a move would replace goes to trash first.
+3. **You stay in charge.** The desktop app lists every action with its reason. You approve or deny what waits for you, and restore whatever should not have gone.
 
-Your agent can run `saferm delete` or `saferm move` like any other shell command.
+SafeRM works with no configuration. It runs on macOS, Windows, and Linux, and comes in three parts that share one history and one configuration:
 
-- A delete moves the item to a trash directory and records where it came from.
-- A move records the item's original location and—when necessary—makes overwrites restorable so that no action is permanently destructive.
-- Each action is recorded with the agent's stated reason, so that it can be reviewed and restored later if necessary.
-- Review rules add a measure of protection for sensitive paths, by holding a move or delete until you explicitly approve or deny it.
+| Part | What it is for |
+| --- | --- |
+| **`saferm`** | The command line that agents use. You can use it too: it runs the same file operations on the same history as the app. |
+| **SafeRM** | The desktop app, for reviewing requests and restoring items. |
+| **SafeRM Notify** | Optional desktop notifications for requests that wait for your approval. |
 
-SafeRM runs on macOS, Linux, and Windows, and comes in a CLI or GUI app.
-
-- **`saferm`**: CLI utility for both agents and humans.
-- **SafeRM App**: Desktop app for reviewing requests and managing recovery.
-- **SafeRM Notify**: For optional notifications on requests held for approval.
-
-The CLI and the desktop app have full feature parity. Agents use the CLI, while users can use either one to monitor actions, decide pending requests, and restore items.
-
-**Note**: SafeRM does not intercept `rm`, `mv`, or any other commands. Only deletes and moves made through `saferm` are recoverable, so tell your agent to use it.
-
-To block direct use of `rm`, `mv`, or other destructive commands, refer to your agent harness documentation.
-
-- **Claude Code**: [https://code.claude.com/docs/en/permissions](https://code.claude.com/docs/en/permissions)
-- **Codex**: [https://learn.chatgpt.com/docs/permissions](https://learn.chatgpt.com/docs/permissions)
-- **Other**: refer to your specific agent harness documentation for permission configurations.
-
-**SafeRM protects every delete and move without any configuration.** When an agent runs `saferm delete` or `saferm move`, the action completes immediately and nothing is permanently destroyed. You can restore the item with `saferm restore` or the app's **Restore** button.
-
-For extra protection, you can configure glob patterns for sensitive locations. A delete or move that matches a pattern is held as `pending` until you approve or deny it.
-
-To set up review rules, run `saferm config --setup` to create `~/.saferm/config.toml`, then add your patterns to its `require-review` array:
-
-```toml
-require-review = ["~/.*", "**/.git/", ".env*"]
-```
-
-You can also add them under **Settings** in the desktop app. [Reviewing requests](docs/user-docs/review.md) describes the pattern syntax.
-
-## Demo
-
-![Terminal session: saferm delete records a pending request for .env.production, saferm list shows it with another pending request and several completed actions, and saferm dispose 1131 approve completes it](images/cli-pending-request.gif)
-
-The desktop app's **Operations** page lists pending requests first, with **Deny** and **Approve**. Completed actions have **Restore**:
-
-![SafeRM desktop app Operations page with two pending requests above completed deletes](images/app-operations-page.png)
-
-SafeRM Notify shows each pending request as a desktop notification:
-
-<img src="images/notify-pending-request.png" alt="macOS notification titled Move: .env, requested by Claude Code, with Approve, Deny, and Review options" width="382">
+> [!IMPORTANT]
+> SafeRM does not intercept `rm`, `mv`, or any other command. Only deletes and moves made through `saferm` are recoverable, so [tell your agent to use it](#agent-setup).
 
 ## Install
 
-### macOS and Linux
+### macOS
 
 ```sh
-curl -fsSL https://github.com/shdeen/saferm/releases/latest/download/install.sh | sh
+brew install --cask shdeen/tap/saferm
 ```
 
-Requires `curl` or `wget` for downloads and `sha256sum` or `shasum` for verification.
-
-| System | Installer behavior |
-| --- | --- |
-| macOS 13 or later, Intel or Apple Silicon | Installs `/Applications/SafeRM.app` and links `/usr/local/bin/saferm` to the CLI inside the app. |
-| Ubuntu 24.04 or a compatible APT system | Installs the DEB package and its runtime dependencies. |
-| Fedora 44 or a compatible DNF system | Installs the RPM package and its runtime dependencies. |
+Or use the install script shown under [Linux](#linux), which works on macOS 13 or later.
 
 ### Windows
 
@@ -88,21 +73,40 @@ irm https://github.com/shdeen/saferm/releases/latest/download/install.ps1 | iex
 
 The installer adds SafeRM to your `PATH`, including in the current PowerShell session, and installs WebView2 if it is missing.
 
+### Linux
+
+```sh
+curl -fsSL https://github.com/shdeen/saferm/releases/latest/download/install.sh | sh
+```
+
+The script verifies the download with `sha256sum` or `shasum`. It installs a `.deb` package on Ubuntu 24.04 and compatible APT systems, and an `.rpm` package on Fedora 44 and compatible DNF systems.
+
 ### After installation
 
 Open SafeRM once from your applications menu. Its first launch sets the notifier to start when you log in. On macOS, approve the login item and notifications in System Settings if asked.
 
-### Install the CLI only
+<details>
+<summary><b>Where the files go, and installing the CLI alone</b></summary>
 
-The CLI works without the desktop app and the notifier. To install only the CLI, [install Go](https://go.dev/dl/) 1.27 or later, then run:
+<br>
+
+| System | Installed to |
+| --- | --- |
+| macOS 13 or later | `/Applications/SafeRM.app`, with the CLI linked from `/usr/local/bin/saferm` |
+| Ubuntu 24.04 or a compatible APT system | `/usr/lib/saferm`, with the CLI linked from `/usr/bin/saferm` |
+| Fedora 44 or a compatible DNF system | The same locations as on Ubuntu |
+
+The CLI works without the desktop app and the notifier. To install it alone, [install Go](https://go.dev/dl/) 1.27 or later, then run:
 
 ```sh
 go install github.com/shdeen/saferm/cmd/saferm@latest
 ```
 
-See [Installation](docs/user-docs/installation.md) for installing specific versions, other install locations, package downloads, upgrading, and uninstalling.
+</details>
 
-## Agent Instructions
+See [Installation](https://saferm.app/docs/installation) for specific versions, other locations, package downloads, upgrading, and uninstalling.
+
+## Agent setup
 
 Add this to your agent's instruction file, such as `AGENTS.md` or `CLAUDE.md`:
 
@@ -112,79 +116,100 @@ Use `saferm` for file deletes and moves. It keeps them recoverable.
 - Delete: `saferm delete "<path>" "<reason>"`
 - Move: `saferm move "<source>" "<destination>" "<reason>"`
 - The reason should say why the change is needed.
-- A `pending` result means the path needs the user's approval. Report the action ID to the user.
+- A `pending` result exits with status 1 and means the path needs the user's approval.
+  The request is already recorded: report the action ID to the user, and don't run it again.
 - Use `saferm help` for full usage instructions.
 ```
 
-See [Agent setup](docs/user-docs/agents.md) for what the agent gets back and how to block direct `rm` and `mv`.
+To block direct use of `rm` and `mv`, use your agent harness's permissions: [Claude Code](https://code.claude.com/docs/en/permissions), [Codex](https://learn.chatgpt.com/docs/permissions). [Agent setup](https://saferm.app/docs/agents) covers what the agent gets back and how to block the direct commands.
 
-## Monitor and restore
+## Review
 
-The desktop app's **Operations** page lists every action with its path and reason, with pending requests first. From there you can approve or deny a pending request, restore an item to its original path, and permanently delete items from trash.
+Every delete and move is recoverable without any setup. For paths where you want the last word before anything happens, add review rules. A delete or move that matches a rule is held as **pending** until you decide.
 
-The CLI does the same:
+Add the patterns under **Settings** in the app, or run `saferm config --setup` and edit `~/.saferm/config.toml`:
 
-```sh
-saferm list                     # all actions
-saferm list --status pending    # requests waiting for your decision
-saferm view <id>                # one action's details
-saferm restore <id>             # undo a delete or move
-saferm dispose <id> approve     # or: saferm dispose <id> deny
+```toml
+require-review = ["~/.*", "**/.git/", ".env*"]
 ```
 
-## Configuration
+A pending request shows what the agent wants to do and why. Its details show what it waits for: the rule that held it, or the pending request that blocks it. **Approve** carries it out. **Deny** leaves the files alone.
 
-SafeRM's settings live in `~/.saferm/config.toml`. Run `saferm config --setup` to write the file with the built-in values, then edit it, or use the desktop app's **Settings** page. `saferm config` shows the settings in effect.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/app-details-dark.png">
+    <img src="images/app-details-light.png" alt="A pending move of .env to .env.example requested by Claude Code, with Approve and Deny, and its details showing the review rule .env*">
+  </picture>
+</p>
 
-| Setting | What it does |
-| --- | --- |
-| `trash-path` | Directory that deleted items go to. Initially `~/.saferm/trash`. |
-| `retain-period` | Days that a resolved action stays in history before `saferm cleanup` can remove its record. It never erases items from trash. |
-| `require-review` | Patterns for sensitive paths that need your approval. |
+SafeRM Notify is optional. It shows a pending request as a desktop notification, where you can decide it or open it in the app. A pending request stays in the app's list until you decide it, and the **Pending** status filter shows those alone.
 
-See [Configuration](docs/user-docs/configuration.md) for details.
+<p align="center">
+  <img src="images/notify-pending-request.png" alt="A macOS notification titled Move: .env, requested by Claude Code, with Approve, Deny, and Review" width="382">
+</p>
 
-## Recovery and permanent deletion
+[Review rules](https://saferm.app/docs/review-rules) describes the pattern syntax, and [Notifications](https://saferm.app/docs/notifications) covers the notifier.
 
-- To restore an item to a path that a new item now occupies, use `saferm restore --overwrite`, or **Allow replacement at the original path** in the desktop app. The new item goes to trash first.
-- `saferm purge <id>...` permanently erases deleted items from trash. It does not ask for confirmation, and it cannot be undone through SafeRM.
-- `saferm cleanup` removes history records according to `retain-period`. It never removes files. Once a completed move's record is removed, SafeRM can no longer reverse that move.
+## Recovery
 
-Read [Recovery and history](docs/user-docs/recovery.md) before you purge trash or clean up history.
+**Restore** returns an item to the path it came from. If another item has taken that path since a completed delete or move, SafeRM asks before replacing it, and the replaced item goes to trash, so that is recoverable too. A restore never replaces an item that a review rule protects, and an action that failed is restored only while its path is free.
 
-## Commands
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/app-restore-dark.png">
+    <img src="images/app-restore-light.png" alt="Three rows of the list: a completed delete with a Restore button, a denied delete, and a restored delete">
+  </picture>
+</p>
+
+Trash and history are yours to clear. To erase deleted items for good, check their rows and choose **Permanently delete selected**. **History cleanup** removes old records and never removes files.
+
+> [!WARNING]
+> Neither can be undone. An item that is permanently deleted is gone, and once a completed move's record is cleaned up, SafeRM can no longer reverse that move. Read [Restore and clean up](https://saferm.app/docs/recovery) first.
+
+## Command line
+
+Agents use the CLI, and you can too. It runs the same operations on the same history as the app:
+
+```sh
+saferm list                     # the action list; pending actions are shown first
+saferm list --status pending    # requests waiting for your decision
+saferm view <id>                # one action's details
+saferm dispose <id> approve     # or: saferm dispose <id> deny
+saferm restore <id>             # put an item back
+```
+
+<details>
+<summary><b>All commands</b></summary>
+
+<br>
 
 | Command | Purpose |
 | --- | --- |
-| [`delete`](docs/user-docs/cli.md#delete) | Move an item into recoverable trash. |
-| [`move`](docs/user-docs/cli.md#move) | Move an item to a recorded destination. |
-| [`list`](docs/user-docs/cli.md#list) | List action history. |
-| [`view`](docs/user-docs/cli.md#view) | Show one action's details. |
-| [`dispose`](docs/user-docs/cli.md#dispose) | Approve or deny a pending action. |
-| [`restore`](docs/user-docs/cli.md#restore) | Return an item to its original path. |
-| [`purge`](docs/user-docs/cli.md#purge) | Permanently erase one or more deleted items. |
-| [`cleanup`](docs/user-docs/cli.md#cleanup) | Remove eligible history records. |
-| [`config`](docs/user-docs/cli.md#config) | Display, create, or reset configuration. |
-| [`help`](docs/user-docs/cli.md#help) | Show general or command-specific help. |
+| [`delete`](https://saferm.app/docs/cli#delete) | Move an item into recoverable trash. |
+| [`move`](https://saferm.app/docs/cli#move) | Move an item to a recorded destination. |
+| [`list`](https://saferm.app/docs/cli#list) | List action history. |
+| [`view`](https://saferm.app/docs/cli#view) | Show one action's details. |
+| [`dispose`](https://saferm.app/docs/cli#dispose) | Approve or deny a pending action. |
+| [`restore`](https://saferm.app/docs/cli#restore) | Return an item to its original path. |
+| [`purge`](https://saferm.app/docs/cli#purge) | Permanently erase one or more deleted items. |
+| [`cleanup`](https://saferm.app/docs/cli#cleanup) | Remove eligible history records. |
+| [`config`](https://saferm.app/docs/cli#config) | Display, create, or reset configuration. |
+| [`version`](https://saferm.app/docs/cli#version) | Print the SafeRM version. |
+| [`help`](https://saferm.app/docs/cli#help) | Show general or command-specific help. |
 
-Run `saferm help <command>` or `saferm <command> -h` for a command's syntax and options.
+</details>
+
+A command exits with status 0 only when it did what you asked. A request that is recorded as pending exits with status 1. See [Exit status](https://saferm.app/docs/cli#exit-status) and [Configuration](https://saferm.app/docs/configuration).
 
 ## Documentation
 
-The [documentation index](docs/user-docs/index.md) groups every page by purpose.
+| Start | Use | Reference |
+| --- | --- | --- |
+| [Overview](https://saferm.app/docs) | [Review requests](https://saferm.app/docs/review) | [How deletes and moves work](https://saferm.app/docs/file-operations) |
+| [Quickstart](https://saferm.app/docs/quickstart) | [Review rules](https://saferm.app/docs/review-rules) | [Replacing an existing item](https://saferm.app/docs/replacements) |
+| [Install SafeRM](https://saferm.app/docs/installation) | [Restore and clean up](https://saferm.app/docs/recovery) | [Configuration](https://saferm.app/docs/configuration) |
+| [Agent setup](https://saferm.app/docs/agents) | [Desktop app](https://saferm.app/docs/desktop) | [Command line](https://saferm.app/docs/cli) |
+| | [Notifications](https://saferm.app/docs/notifications) | [CLI output and JSON](https://saferm.app/docs/cli-output) |
+| | [Troubleshooting](https://saferm.app/docs/troubleshooting) | |
 
-- [Overview](docs/user-docs/overview.md)
-- [Quickstart](docs/user-docs/quickstart.md)
-- [Installation](docs/user-docs/installation.md)
-- [Agent setup](docs/user-docs/agents.md): instructions for your agent, its results, and blocking direct `rm` and `mv`.
-- [How deletes and moves work](docs/user-docs/file-operations.md): trash, recoverable overwrites, paths, and moves between filesystems.
-- [Reviewing requests](docs/user-docs/review.md): review rules and deciding pending requests.
-- [Recovery and history](docs/user-docs/recovery.md): restoring items, statuses, purging trash, and cleaning up history.
-- [Configuration](docs/user-docs/configuration.md): settings and the trash location.
-- [Command-line reference](docs/user-docs/cli.md): commands, options, confirmations, and exit status.
-- [CLI output and JSON reference](docs/user-docs/cli-output.md): JSON fields and result shapes.
-- [Desktop app reference](docs/user-docs/desktop.md): pages, controls, and settings.
-- [Notifications](docs/user-docs/notifications.md): starting the notifier, notification actions, and diagnostics.
-- [Troubleshooting](docs/user-docs/troubleshooting.md): error messages and interrupted operations.
-
-Revised 2026-11-26
+Revised 2026-11-28

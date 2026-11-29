@@ -23,25 +23,30 @@ Command saferm provides recoverable deletion and reversible moves.
 - [func main\(\)](<#main>)
 - [func metadataFlags\(\) \[\]cli.Flag](<#metadataFlags>)
 - [func newCommand\(\) \*cli.Command](<#newCommand>)
+- [func readLimit\(command \*cli.Command, asJSON bool\) \(int, error\)](<#readLimit>)
+- [func refuseVersionCommand\(ctx context.Context, command \*cli.Command\) \(context.Context, error\)](<#refuseVersionCommand>)
 - [func runCommand\(ctx context.Context, command \*cli.Command\) error](<#runCommand>)
+- [func runDefault\(ctx context.Context, command \*cli.Command\) error](<#runDefault>)
 - [func showCommandHelp\(ctx context.Context, command \*cli.Command, topic string\) error](<#showCommandHelp>)
 - [func showHelp\(ctx context.Context, command \*cli.Command\) error](<#showHelp>)
+- [func showVersion\(\_ context.Context, command \*cli.Command\) error](<#showVersion>)
 - [func stringFlag\(name string\) \*cli.StringFlag](<#stringFlag>)
 
 
 ## Constants
 
-<a name="commandHelp"></a>Names of the help command, the flags, and the positional arguments.
+<a name="commandHelp"></a>Names of the help and version commands, the flags, and the positional arguments. The version command's name is also the name of the root's version flag.
 
 ```go
 const (
     commandHelp         = "help"
+    commandVersion      = "version"
     flagJSON            = "json"
     flagRequester       = "requester"
     flagDescription     = "description"
     flagType            = "type"
     flagStatus          = "status"
-    flagOverwrite       = "overwrite"
+    flagLimit           = "limit"
     flagForce           = "force"
     flagOrphans         = "orphans"
     flagDefault         = "default"
@@ -123,7 +128,7 @@ deferCommandExit handles a command error by doing nothing, which leaves reportin
 func execute(ctx context.Context, command *cli.Command, commandLineArguments []string) error
 ```
 
-execute runs the command line. On failure, it writes the error to the command's error stream, as JSON when the operation was given \-\-json, and returns the error joined with any failure to write it.
+execute runs the command line. On failure, it writes the error to the command's error stream, as JSON when the operation was given \-\-json, and returns the error joined with any failure to write it. It writes nothing for ErrCommandUnfinished, whose cause the command's result already states.
 
 <a name="helpStatuses"></a>
 ## func helpStatuses
@@ -168,7 +173,25 @@ metadataFlags declares the \-\-requester and \-\-description flags that delete a
 func newCommand() *cli.Command
 ```
 
-newCommand builds the saferm root command with its operation and help commands. It also replaces cli.ShowCommandHelp with showCommandHelp.
+newCommand builds the saferm root command with its operation, version, and help commands. A command line that names no command runs runDefault, and refuseVersionCommand runs before every command. It also replaces cli.ShowCommandHelp with showCommandHelp.
+
+<a name="readLimit"></a>
+## func readLimit
+
+```go
+func readLimit(command *cli.Command, asJSON bool) (int, error)
+```
+
+readLimit returns the most actions that a list writes, where zero is no limit: the \-\-limit that the command line gives, which must be 0 or more or readLimit returns ErrInputInvalid; without one, the configured list\-limit for a text list, and no limit for a JSON list.
+
+<a name="refuseVersionCommand"></a>
+## func refuseVersionCommand
+
+```go
+func refuseVersionCommand(ctx context.Context, command *cli.Command) (context.Context, error)
+```
+
+refuseVersionCommand returns ErrInputInvalid, before any command runs, for a command line that gives the root's version switch together with a command.
 
 <a name="runCommand"></a>
 ## func runCommand
@@ -177,7 +200,16 @@ newCommand builds the saferm root command with its operation and help commands. 
 func runCommand(ctx context.Context, command *cli.Command) error
 ```
 
-runCommand translates a parsed operation command into a saferm.Request and carries it out on the command's input, output, and error streams.
+runCommand translates a parsed operation command into a saferm.Request and carries it out on the command's input, output, and error streams. The request comes from the command line. A list is written up to the limit that readLimit returns.
+
+<a name="runDefault"></a>
+## func runDefault
+
+```go
+func runDefault(ctx context.Context, command *cli.Command) error
+```
+
+runDefault handles a command line that names no command. It returns ErrCommandUnknown for a first argument that is no command, writes the version for \-\-version, and otherwise writes the root help page.
 
 <a name="showCommandHelp"></a>
 ## func showCommandHelp
@@ -195,7 +227,16 @@ showCommandHelp writes the help page for the named subcommand of the command. A 
 func showHelp(ctx context.Context, command *cli.Command) error
 ```
 
-showHelp writes the help page for the command path that the arguments name, or the root help page when there are no arguments. It returns ErrInputInvalid for an unknown command name.
+showHelp writes the help page for the command path that the topics of the help command name, or the root help page when there are none. It returns ErrCommandUnknown for a topic that is no command.
+
+<a name="showVersion"></a>
+## func showVersion
+
+```go
+func showVersion(_ context.Context, command *cli.Command) error
+```
+
+showVersion writes the version of this build, as release.Version returns it, to the command's output. A build that carries no module version shows the unset marker. It reads no settings and opens no history. The version command writes JSON when it was given \-\-json, and returns ErrInputInvalid for a surplus argument.
 
 <a name="stringFlag"></a>
 ## func stringFlag

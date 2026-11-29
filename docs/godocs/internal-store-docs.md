@@ -16,6 +16,7 @@ Package store owns the SQLite action history and atomic record transitions.
 - [type History](<#History>)
   - [func Open\(ctx context.Context, path string\) \(\*History, error\)](<#Open>)
   - [func \(history \*History\) Claim\(ctx context.Context, action \*Action, operation, decision string\) error](<#History.Claim>)
+  - [func \(history \*History\) ClaimUnchanged\(ctx context.Context, action \*Action, operation, decision string\) error](<#History.ClaimUnchanged>)
   - [func \(history \*History\) Close\(\) error](<#History.Close>)
   - [func \(history \*History\) Create\(ctx context.Context, action \*Action\) \(resultErr error\)](<#History.Create>)
   - [func \(history \*History\) CreatePair\(ctx context.Context, moved, deleted \*Action\) \(resultErr error\)](<#History.CreatePair>)
@@ -80,6 +81,7 @@ Note: the fields are listed by their Go names. The generated TypeScript bindings
 - Failure: the diagnostics of every failed operation on the action, one per line
 - Operation: the operation that was most recently started on the action
 - InProgress: whether an operation has claimed the action and not finished, because it is running or was interrupted
+- ObservedSource: the source as it was observed when the action was requested, so that approval can require the same unchanged item; nil for an action that was saved without one. It is not part of the action's JSON
 
 ```go
 type Action struct {
@@ -102,6 +104,8 @@ type Action struct {
     Failure     string    `json:"failure,omitempty"`
     Operation   string    `json:"operation,omitempty"`
     InProgress  bool      `json:"inProgress"`
+
+    ObservedSource *filesystem.ObservedItem `json:"-"`
 }
 ```
 
@@ -142,6 +146,15 @@ func (history *History) Claim(ctx context.Context, action *Action, operation, de
 ```
 
 Claim marks the stored action as in progress with the supplied operation and decision, and updates the supplied action to match. It returns ErrActionBusy when the stored action is already in progress or has changed since the supplied action was read.
+
+<a name="History.ClaimUnchanged"></a>
+### func \(\*History\) ClaimUnchanged
+
+```go
+func (history *History) ClaimUnchanged(ctx context.Context, action *Action, operation, decision string) error
+```
+
+ClaimUnchanged claims the action as Claim does, for an operation that applies only to the unchanged item of the action's request. It first takes the database to itself, which waits for every other reader and writer, then marks the action, checks the source as checkSource describes, and saves the mark. Nothing can therefore delay the claim after the source is checked. On any error, the stored action and the supplied action stay as they were.
 
 <a name="History.Close"></a>
 ### func \(\*History\) Close

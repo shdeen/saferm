@@ -12,3 +12,4 @@ frontend/dist/*
 tend/
 scripts/__pycache__/
 .tendrc
+Thumbs.db

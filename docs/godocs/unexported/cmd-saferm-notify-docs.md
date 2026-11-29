@@ -11,12 +11,11 @@ Command saferm\-notify runs SafeRM Notify, the optional background program that 
 ## Index
 
 - [Constants](<#constants>)
-- [Variables](<#variables>)
 - [func activate\(data application.SecondInstanceData\)](<#activate>)
-- [func disposeNotification\(request \*saferm.Request\)](<#disposeNotification>)
+- [func chooseActivation\(actionID int64, decision string, result saferm.Result, runErr error\) \(activation desktop.Activation, hasActivation bool\)](<#chooseActivation>)
+- [func decideNotification\(actionID int64, decision string\) \(activation desktop.Activation, hasActivation bool\)](<#decideNotification>)
 - [func main\(\)](<#main>)
 - [func quitRequested\(arguments \[\]string\) bool](<#quitRequested>)
-- [func reportError\(operationErr error\)](<#reportError>)
 - [func requestNotification\(action \*store.Action\) notifications.NotificationOptions](<#requestNotification>)
 - [func runNotifier\(\) \(int, error\)](<#runNotifier>)
 - [type Service](<#Service>)
@@ -34,7 +33,7 @@ Command saferm\-notify runs SafeRM Notify, the optional background program that 
 const notRunningExitCode = 2
 ```
 
-<a name="notificationNameKey"></a>notificationNameKey selects the name that SafeRM Notify uses as its application name and as the title of its native dialogs.
+<a name="notificationNameKey"></a>notificationNameKey selects the name that SafeRM Notify uses as its application name.
 
 ```go
 const notificationNameKey = "notification.appName"
@@ -46,14 +45,6 @@ const notificationNameKey = "notification.appName"
 const reviewCategory = "saferm-review"
 ```
 
-## Variables
-
-<a name="showMessageDialog"></a>showMessageDialog presents a native dialog. Production sets it once; serial tests replace only this OS interaction and restore it before returning.
-
-```go
-var showMessageDialog = (*application.MessageDialog).Show //nolint:gochecknoglobals // The replaceable OS dialog boundary is immutable in production.
-```
-
 <a name="activate"></a>
 ## func activate
 
@@ -63,14 +54,27 @@ func activate(data application.SecondInstanceData)
 
 activate handles another launch of SafeRM Notify, given that launch's command line, by quitting when the launch passed \-\-quit.
 
-<a name="disposeNotification"></a>
-## func disposeNotification
+<a name="chooseActivation"></a>
+## func chooseActivation
 
 ```go
-func disposeNotification(request *saferm.Request)
+func chooseActivation(actionID int64, decision string, result saferm.Result, runErr error) (activation desktop.Activation, hasActivation bool)
 ```
 
-disposeNotification submits a notification decision and presents any required linked question. Only the Yes callback submits a fresh confirmed request.
+chooseActivation returns what the GUI must show after a decision on the action, if anything, given the result and the error that the decision returned:
+
+- nothing, for a decision that was carried out
+- the decision with the question that it needs, for an error that is only the wait for that question; nothing has changed then
+- the diagnostic with the partial result, for every other error, also one that joins another cause to the wait for a question; the failure is logged, and the GUI must not repeat the decision
+
+<a name="decideNotification"></a>
+## func decideNotification
+
+```go
+func decideNotification(actionID int64, decision string) (activation desktop.Activation, hasActivation bool)
+```
+
+decideNotification submits a notification's decision on an action through saferm.Run, and returns what chooseActivation returns for its outcome.
 
 <a name="main"></a>
 ## func main
@@ -89,15 +93,6 @@ func quitRequested(arguments []string) bool
 ```
 
 quitRequested reports whether the command line consists of the program name and \-\-quit.
-
-<a name="reportError"></a>
-## func reportError
-
-```go
-func reportError(operationErr error)
-```
-
-reportError logs a failed notification response and shows its diagnostic. Successful responses have no dialog.
 
 <a name="requestNotification"></a>
 ## func requestNotification
@@ -120,7 +115,7 @@ runNotifier runs SafeRM Notify until it quits and returns the exit code for the 
 <a name="Service"></a>
 ## type Service
 
-Service shows a notification for each pending action that is pushed to SafeRM Notify, and carries out the response chosen on that notification.
+Service shows a notification for each pending action that is pushed to SafeRM Notify, and carries out the response chosen on that notification. What a response leaves for the user to see is shown by the GUI.
 
 ```go
 type Service struct {
@@ -173,6 +168,12 @@ receive shows a review notification for each action ID that arrives on the liste
 func (*Service) respond(result notifications.NotificationResult)
 ```
 
-respond carries out the response chosen on a review notification. Approve and Deny dispose of the action through saferm.Run, asking for linked consent when required. Review, or a click on the notification itself, opens the action in the GUI through desktop.Review. A failure is logged and shown in a native error dialog.
+respond carries out the response chosen on a review notification. Approve and Deny decide the action through decideNotification. Review, or a click on the notification itself, decides nothing. Whenever the user must see something, respond opens the GUI through desktop.Open and logs a failure to open it:
+
+- for Review or a click, the GUI reveals the action
+- for a decision that needs a question, the GUI asks it
+- for a decision that failed, the GUI shows the diagnostic and the partial result
+
+A decision that completes opens nothing. SafeRM Notify shows no dialog of its own.
 
 Generated by [gomarkdoc](<https://github.com/princjef/gomarkdoc>)

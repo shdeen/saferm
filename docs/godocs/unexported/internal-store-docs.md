@@ -13,6 +13,8 @@ Package store owns the SQLite action history and atomic record transitions.
 - [Constants](<#constants>)
 - [Variables](<#variables>)
 - [func changedAction\(result sql.Result, actionID int64\) error](<#changedAction>)
+- [func checkSource\(action \*Action\) error](<#checkSource>)
+- [func claimExclusively\(ctx context.Context, connection \*sql.Conn, action \*Action, operation, decision string\) \(time.Time, error\)](<#claimExclusively>)
 - [func closeRows\(actionRows \*sql.Rows, databasePath string, resultErr \*error\)](<#closeRows>)
 - [func formatTime\(timestamp time.Time\) string](<#formatTime>)
 - [func insertAction\(ctx context.Context, transaction \*sql.Tx, action \*Action\) error](<#insertAction>)
@@ -24,6 +26,7 @@ Package store owns the SQLite action history and atomic record transitions.
 - [type History](<#History>)
   - [func Open\(ctx context.Context, path string\) \(\*History, error\)](<#Open>)
   - [func \(history \*History\) Claim\(ctx context.Context, action \*Action, operation, decision string\) error](<#History.Claim>)
+  - [func \(history \*History\) ClaimUnchanged\(ctx context.Context, action \*Action, operation, decision string\) error](<#History.ClaimUnchanged>)
   - [func \(history \*History\) Close\(\) error](<#History.Close>)
   - [func \(history \*History\) Create\(ctx context.Context, action \*Action\) \(resultErr error\)](<#History.Create>)
   - [func \(history \*History\) CreatePair\(ctx context.Context, moved, deleted \*Action\) \(resultErr error\)](<#History.CreatePair>)
@@ -69,6 +72,13 @@ const (
 )
 ```
 
+<a name="claimStatement"></a>claimStatement marks as in progress the action that is not in progress and whose record has not changed since it was read.
+
+```go
+const claimStatement = `UPDATE actions SET in_progress=1,operation=?,decision=?,updated_at=?
+ WHERE action_id=? AND updated_at=? AND in_progress=0`
+```
+
 <a name="databaseBusyTimeout"></a>databaseBusyTimeout is how long a statement waits for a database that another connection has locked.
 
 ```go
@@ -79,7 +89,7 @@ const databaseBusyTimeout = 5 * time.Second
 
 ```go
 const selectActions = `SELECT a.action_id,a.action_type,a.status,a.reason,a.requester,a.description,
- a.created_at,a.updated_at,a.resolved_at,a.review_rule,a.decision,a.failure,a.operation,a.in_progress,a.blocker_id,
+ a.created_at,a.updated_at,a.resolved_at,a.review_rule,a.decision,a.failure,a.operation,a.in_progress,a.blocker_id,a.observed_source,
  COALESCE(d.source_path,m.source_path),COALESCE(d.trash_id,''),COALESCE(d.trash_path,''),COALESCE(m.destination_path,'')
  FROM actions a LEFT JOIN deleted d USING(action_id) LEFT JOIN moved m USING(action_id)`
 ```
@@ -100,6 +110,24 @@ func changedAction(result sql.Result, actionID int64) error
 ```
 
 changedAction returns ErrActionBusy unless the statement changed exactly one stored action.
+
+<a name="checkSource"></a>
+## func checkSource
+
+```go
+func checkSource(action *Action) error
+```
+
+checkSource returns ErrFileChanged when the item at the action's source no longer matches the observation that the action was saved with. An action that holds no observation passes: its request stands as it was recorded.
+
+<a name="claimExclusively"></a>
+## func claimExclusively
+
+```go
+func claimExclusively(ctx context.Context, connection *sql.Conn, action *Action, operation, decision string) (time.Time, error)
+```
+
+claimExclusively marks the stored action as in progress inside an exclusive transaction on the connection, once the action's source passes checkSource, and returns the time of the mark. It rolls the transaction back on any error, also for a canceled request, so that the connection never keeps an open transaction.
 
 <a name="closeRows"></a>
 ## func closeRows
@@ -158,6 +186,7 @@ Note: the fields are listed by their Go names. The generated TypeScript bindings
 - Failure: the diagnostics of every failed operation on the action, one per line
 - Operation: the operation that was most recently started on the action
 - InProgress: whether an operation has claimed the action and not finished, because it is running or was interrupted
+- ObservedSource: the source as it was observed when the action was requested, so that approval can require the same unchanged item; nil for an action that was saved without one. It is not part of the action's JSON
 
 ```go
 type Action struct {
@@ -180,6 +209,8 @@ type Action struct {
     Failure     string    `json:"failure,omitempty"`
     Operation   string    `json:"operation,omitempty"`
     InProgress  bool      `json:"inProgress"`
+
+    ObservedSource *filesystem.ObservedItem `json:"-"`
 }
 ```
 
@@ -241,6 +272,15 @@ func (history *History) Claim(ctx context.Context, action *Action, operation, de
 ```
 
 Claim marks the stored action as in progress with the supplied operation and decision, and updates the supplied action to match. It returns ErrActionBusy when the stored action is already in progress or has changed since the supplied action was read.
+
+<a name="History.ClaimUnchanged"></a>
+### func \(\*History\) ClaimUnchanged
+
+```go
+func (history *History) ClaimUnchanged(ctx context.Context, action *Action, operation, decision string) error
+```
+
+ClaimUnchanged claims the action as Claim does, for an operation that applies only to the unchanged item of the action's request. It first takes the database to itself, which waits for every other reader and writer, then marks the action, checks the source as checkSource describes, and saves the mark. Nothing can therefore delay the claim after the source is checked. On any error, the stored action and the supplied action stay as they were.
 
 <a name="History.Close"></a>
 ### func \(\*History\) Close

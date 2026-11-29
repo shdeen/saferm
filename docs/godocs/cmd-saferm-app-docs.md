@@ -10,25 +10,48 @@ Command saferm\-app opens the SafeRM desktop interface.
 
 ## Index
 
+- [type ActionLocation](<#ActionLocation>)
 - [type ActionPage](<#ActionPage>)
 - [type FileDialogs](<#FileDialogs>)
-  - [func \(\*FileDialogs\) Destination\(sourcePath string\) \(string, error\)](<#FileDialogs.Destination>)
-  - [func \(\*FileDialogs\) Directory\(currentPath string\) \(string, error\)](<#FileDialogs.Directory>)
-  - [func \(\*FileDialogs\) Source\(\) \(string, error\)](<#FileDialogs.Source>)
+  - [func \(\*FileDialogs\) ChooseDirectory\(currentPath string\) \(string, error\)](<#FileDialogs.ChooseDirectory>)
+  - [func \(\*FileDialogs\) ChooseFile\(\) \(string, error\)](<#FileDialogs.ChooseFile>)
 - [type OperationResponse](<#OperationResponse>)
 - [type OperationService](<#OperationService>)
   - [func \(\*OperationService\) DirectoryExists\(directoryPath string\) \(bool, error\)](<#OperationService.DirectoryExists>)
   - [func \(\*OperationService\) List\(ctx context.Context, actionType, status string, page, pageSize int\) \(ActionPage, error\)](<#OperationService.List>)
+  - [func \(\*OperationService\) Locate\(ctx context.Context, actionID int64, actionType, status string, pageSize int\) \(ActionLocation, error\)](<#OperationService.Locate>)
   - [func \(\*OperationService\) OpenConfiguration\(\) error](<#OperationService.OpenConfiguration>)
   - [func \(\*OperationService\) RuleMalformed\(pattern string\) bool](<#OperationService.RuleMalformed>)
   - [func \(\*OperationService\) Run\(ctx context.Context, request \*saferm.Request\) OperationResponse](<#OperationService.Run>)
   - [func \(\*OperationService\) Statuses\(\) map\[string\]int](<#OperationService.Statuses>)
   - [func \(\*OperationService\) UpdateSettings\(ctx context.Context, changes config.Settings\) \(config.Settings, error\)](<#OperationService.UpdateSettings>)
+- [type Outcome](<#Outcome>)
 - [type WindowService](<#WindowService>)
-  - [func \(service \*WindowService\) Error\(message string\)](<#WindowService.Error>)
-  - [func \(service \*WindowService\) Information\(message string\)](<#WindowService.Information>)
-  - [func \(service \*WindowService\) TakeReview\(\) int64](<#WindowService.TakeReview>)
+  - [func \(\*WindowService\) OpenDocumentation\(\) error](<#WindowService.OpenDocumentation>)
+  - [func \(service \*WindowService\) TakeReview\(\) desktop.Activation](<#WindowService.TakeReview>)
+  - [func \(\*WindowService\) Version\(\) string](<#WindowService.Version>)
 
+
+<a name="ActionLocation"></a>
+## type ActionLocation
+
+ActionLocation says where the history list shows one action.
+
+Note: the fields are listed by their Go names. The generated TypeScript bindings spell the same fields in a different letter case.
+
+- Exists: whether history holds the action
+- TypeFilter: the supplied type filter when the action matches it, and empty otherwise
+- StatusFilter: the supplied status filter when the action matches it, and empty otherwise
+- Page: the 1\-based page that holds the action under TypeFilter and StatusFilter
+
+```go
+type ActionLocation struct {
+    Exists       bool   `json:"exists"`
+    TypeFilter   string `json:"typeFilter"`
+    StatusFilter string `json:"statusFilter"`
+    Page         int    `json:"page"`
+}
+```
 
 <a name="ActionPage"></a>
 ## type ActionPage
@@ -61,42 +84,34 @@ FileDialogs lets the frontend prompt for paths with native dialogs.
 type FileDialogs struct{}
 ```
 
-<a name="FileDialogs.Destination"></a>
-### func \(\*FileDialogs\) Destination
+<a name="FileDialogs.ChooseDirectory"></a>
+### func \(\*FileDialogs\) ChooseDirectory
 
 ```go
-func (*FileDialogs) Destination(sourcePath string) (string, error)
+func (*FileDialogs) ChooseDirectory(currentPath string) (string, error)
 ```
 
-Destination prompts for a new path, proposing the source's base name, and returns the selected path, or an empty path on cancellation. It creates nothing at the selected path.
+ChooseDirectory prompts for an existing directory and returns the selected path, or an empty path on cancellation. The dialog opens in the supplied directory when that directory exists.
 
-<a name="FileDialogs.Directory"></a>
-### func \(\*FileDialogs\) Directory
+<a name="FileDialogs.ChooseFile"></a>
+### func \(\*FileDialogs\) ChooseFile
 
 ```go
-func (*FileDialogs) Directory(currentPath string) (string, error)
+func (*FileDialogs) ChooseFile() (string, error)
 ```
 
-Directory prompts for an existing directory and returns the selected path, or an empty path on cancellation. The dialog opens in the supplied directory when that directory exists.
-
-<a name="FileDialogs.Source"></a>
-### func \(\*FileDialogs\) Source
-
-```go
-func (*FileDialogs) Source() (string, error)
-```
-
-Source prompts for an existing file or directory and returns the selected path, or an empty path on cancellation.
+ChooseFile prompts for an existing file and returns the selected path, or an empty path on cancellation. The dialog shows hidden files and offers no directories for selection.
 
 <a name="OperationResponse"></a>
 ## type OperationResponse
 
-OperationResponse carries an operation's result together with its error message, which is empty on success. A Go error return would make Wails reject the call and discard the result.
+OperationResponse carries an operation's result together with its error message, which is empty on success, and its outcome. A Go error return would make Wails reject the call and discard the result.
 
 ```go
 type OperationResponse struct {
-    Result saferm.Result `json:"result"`
-    Error  string        `json:"error"`
+    Result  saferm.Result `json:"result"`
+    Error   string        `json:"error"`
+    Outcome Outcome       `json:"outcome"`
 }
 ```
 
@@ -127,6 +142,15 @@ func (*OperationService) List(ctx context.Context, actionType, status string, pa
 
 List returns one page of the actions that match the type and status filters. Pending actions come first; pending actions and the remaining actions are each ordered newest first. A nonpositive page size becomes 20, a page size above 100 becomes 100, and the page number is clamped to the available pages.
 
+<a name="OperationService.Locate"></a>
+### func \(\*OperationService\) Locate
+
+```go
+func (*OperationService) Locate(ctx context.Context, actionID int64, actionType, status string, pageSize int) (ActionLocation, error)
+```
+
+Locate returns where List shows the action that has the ID, given the type and status filters in use and the page size. A filter that the action does not match is dropped, so that the action is on the returned page under the filters that the location keeps. Locate reports an ID that history does not hold as an action that does not exist, with no error.
+
 <a name="OperationService.OpenConfiguration"></a>
 ### func \(\*OperationService\) OpenConfiguration
 
@@ -152,7 +176,7 @@ RuleMalformed reports whether the review pattern is malformed, as review.Malform
 func (*OperationService) Run(ctx context.Context, request *saferm.Request) OperationResponse
 ```
 
-Run carries out the request through saferm.Run and returns the result with any error as text.
+Run carries out the request through saferm.Run, as the desktop request that adaptRequest returns for it, and returns the result with any error as text and with the outcome that nameOutcome returns.
 
 <a name="OperationService.Statuses"></a>
 ### func \(\*OperationService\) Statuses
@@ -172,10 +196,37 @@ func (*OperationService) UpdateSettings(ctx context.Context, changes config.Sett
 
 UpdateSettings saves the supplied settings changes through config.Update and returns the resulting settings.
 
+<a name="Outcome"></a>
+## type Outcome
+
+Outcome names what became of a request that Run carried out.
+
+```go
+type Outcome string
+```
+
+<a name="Completed"></a>Outcomes of a request.
+
+- Completed: the request finished, or it looked something up
+- Confirmation: nothing changed, and Result.Confirmation holds the question to ask first
+- Pending: the request awaits a review decision: the delete or move that it asked for was saved pending, or its restore waits for the pending delete of the item at the original path
+- Canceled: the request was canceled before it finished
+- Failed: the request reported an error, which Result's actions and problems may accompany
+
+```go
+const (
+    Completed    Outcome = "completed"
+    Confirmation Outcome = "confirmation"
+    Pending      Outcome = "pending"
+    Canceled     Outcome = "canceled"
+    Failed       Outcome = "failed"
+)
+```
+
 <a name="WindowService"></a>
 ## type WindowService
 
-WindowService shows native message dialogs and holds the action that a launch asked to review.
+WindowService holds what a launch asked the application to show, and gives the frontend the build's version and the documentation.
 
 ```go
 type WindowService struct {
@@ -183,31 +234,31 @@ type WindowService struct {
 }
 ```
 
-<a name="WindowService.Error"></a>
-### func \(\*WindowService\) Error
+<a name="WindowService.OpenDocumentation"></a>
+### func \(\*WindowService\) OpenDocumentation
 
 ```go
-func (service *WindowService) Error(message string)
+func (*WindowService) OpenDocumentation() error
 ```
 
-Error shows the message in a native error dialog attached to the window.
-
-<a name="WindowService.Information"></a>
-### func \(\*WindowService\) Information
-
-```go
-func (service *WindowService) Information(message string)
-```
-
-Information shows the message in a native information dialog attached to the window.
+OpenDocumentation opens the SafeRM documentation in the default browser.
 
 <a name="WindowService.TakeReview"></a>
 ### func \(\*WindowService\) TakeReview
 
 ```go
-func (service *WindowService) TakeReview() int64
+func (service *WindowService) TakeReview() desktop.Activation
 ```
 
-TakeReview returns the ID of the action that a launch asked to review, or zero when there is none. It clears that ID, so the next call returns zero.
+TakeReview returns what the most recent launch asked the frontend to show, or the empty activation when there is nothing. It clears that activation, so the next call returns the empty one.
+
+<a name="WindowService.Version"></a>
+### func \(\*WindowService\) Version
+
+```go
+func (*WindowService) Version() string
+```
+
+Version returns the version of the running build, as release.Version returns it, or the catalog's unset marker for a build that carries none.
 
 Generated by [gomarkdoc](<https://github.com/princjef/gomarkdoc>)
