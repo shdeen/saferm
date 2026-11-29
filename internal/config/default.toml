@@ -1,3 +1,5 @@
 trash-path = "~/.saferm/trash"
 retain-period = 30
+list-limit = 20
+cli-no-notify = false
 require-review = []

@@ -35,23 +35,25 @@ func DirectoryExists(home, directoryPath string) (bool, error) {
 	return fileInfo.IsDir(), nil
 }
 
-// Update applies the non-nil TrashPath, RetainPeriod, and RequireReview of the
-// changes to the loaded settings, writes the result to the configuration file,
-// and returns it. An empty RequireReview that is not nil clears the review
-// rules. When the changes contain none of the three, Update returns the loaded
-// settings without writing. The written file holds the value in effect for
-// every setting, so a value that Load could not apply is replaced there by the
-// value that took its place.
+// Update applies the non-nil TrashPath, RetainPeriod, ListLimit, CLINoNotify,
+// and RequireReview of the changes to the loaded settings, writes the result to
+// the configuration file, and returns it. A setting that the changes leave nil
+// keeps its loaded value, so a ListLimit of zero and a CLINoNotify of false
+// are changes, and a nil one is none. An empty RequireReview that is not nil
+// clears the review rules. When the changes contain none of the five, Update
+// returns the loaded settings without writing. The written file holds the
+// value in effect for every setting, so a value that Load could not apply is
+// replaced there by the value that took its place.
 //
 // Update returns ErrConfigInvalid for a trash path that is not an existing
-// directory and for a negative retention period.
-func Update(ctx context.Context, home string, changes Settings) (Settings, error) {
+// directory, for a negative retention period, and for a negative list limit.
+func Update(ctx context.Context, home string, changes *Settings) (Settings, error) {
 	settings, err := Load(home)
 	if err != nil {
 		return Settings{}, err
 	}
 
-	if changes.TrashPath == nil && changes.RetainPeriod == nil && changes.RequireReview == nil {
+	if changes.TrashPath == nil && changes.RetainPeriod == nil && changes.ListLimit == nil && changes.CLINoNotify == nil && changes.RequireReview == nil {
 		return settings, nil
 	}
 
@@ -77,14 +79,14 @@ func Update(ctx context.Context, home string, changes Settings) (Settings, error
 	}
 
 	settings.External = true
-	settings.InvalidTrashPath, settings.InvalidRetainPeriod = "", ""
+	settings.InvalidTrashPath, settings.InvalidRetainPeriod, settings.InvalidListLimit, settings.InvalidCLINoNotify = "", "", "", ""
 
 	return settings, nil
 }
 
 // applySettingsChanges validates each non-nil field of the changes and copies
 // it into the settings.
-func applySettingsChanges(home string, settings *Settings, changes Settings) error {
+func applySettingsChanges(home string, settings, changes *Settings) error {
 	if changes.TrashPath != nil {
 		directoryExists, err := DirectoryExists(home, *changes.TrashPath)
 		if err != nil {
@@ -104,6 +106,18 @@ func applySettingsChanges(home string, settings *Settings, changes Settings) err
 		}
 
 		settings.RetainPeriod = changes.RetainPeriod
+	}
+
+	if changes.ListLimit != nil {
+		if _, err := changes.Limit(); err != nil {
+			return err
+		}
+
+		settings.ListLimit = changes.ListLimit
+	}
+
+	if changes.CLINoNotify != nil {
+		settings.CLINoNotify = changes.CLINoNotify
 	}
 
 	if changes.RequireReview != nil {

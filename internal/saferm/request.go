@@ -12,6 +12,7 @@ import (
 	"github.com/shdeen/saferm/internal/appstrings"
 	"github.com/shdeen/saferm/internal/config"
 	"github.com/shdeen/saferm/internal/errs"
+	"github.com/shdeen/saferm/internal/filesystem"
 	"github.com/shdeen/saferm/internal/store"
 )
 
@@ -41,33 +42,37 @@ const (
 //   - Decision: store.ApproveDecision or store.DenyDecision, for dispose
 //   - Type: the action type that list returns, or empty for both types
 //   - Status: the status name or code that list returns, or empty for every status
-//   - Overwrite: whether move or restore may replace an occupant through a recoverable delete
-//   - Force: whether move or restore skips replacement confirmation; review still applies
+//   - Force: whether move or restore replaces an occupant, through a recoverable delete, without asking for confirmation; review still applies
 //   - Orphans: whether cleanup also deletes records whose files are missing
 //   - Default: whether config returns the embedded defaults instead of the loaded settings
 //   - Setup: whether config installs the default configuration file
 //   - Reset: whether that installation may replace an existing configuration file
 //   - Confirmed: whether the caller confirmed the Confirmation that an earlier Run returned
+//   - ConfirmedOccupant: the Occupant of the Confirmation that the caller confirmed; a confirmed move or restore replaces the item at its target only while that item still matches it
+//   - CLI: whether the command line made the request; the cli-no-notify setting then keeps the pending actions that the request saves from being pushed to SafeRM Notify
+//   - Foreground: whether the caller of a restore shows its outcome to the user itself, so that the pending occupying delete that the restore saves is not pushed to SafeRM Notify
 type Request struct {
-	ExtraArguments []string
-	Command        string
-	Source         string
-	Destination    string
-	Reason         string
-	Requester      string
-	Description    string
-	ID             string
-	IDs            []string
-	Decision       string
-	Type           string
-	Status         string
-	Overwrite      bool
-	Force          bool
-	Orphans        bool
-	Default        bool
-	Setup          bool
-	Reset          bool
-	Confirmed      bool
+	ExtraArguments    []string
+	Command           string
+	Source            string
+	Destination       string
+	Reason            string
+	Requester         string
+	Description       string
+	ID                string
+	IDs               []string
+	Decision          string
+	Type              string
+	Status            string
+	Force             bool
+	Orphans           bool
+	Default           bool
+	Setup             bool
+	Reset             bool
+	Confirmed         bool
+	ConfirmedOccupant *filesystem.ObservedItem
+	CLI               bool
+	Foreground        bool
 }
 
 // Result holds what one operation produced. A Result that accompanies an error
@@ -90,6 +95,13 @@ type Result struct {
 	Removed      []int64          `json:"removed,omitempty"`
 	Problems     []string         `json:"problems,omitempty"`
 	Confirmation *Confirmation    `json:"confirmation,omitempty"`
+}
+
+// consents reports whether the request permits replacing the occupant without
+// a question: it is forced, or it is confirmed for an item that the occupant
+// still matches. A confirmed request that carries no item consents to none.
+func (request *Request) consents(occupant *filesystem.ObservedItem) bool {
+	return request.Force || (request.Confirmed && request.ConfirmedOccupant != nil && request.ConfirmedOccupant.Matches(occupant))
 }
 
 // mergeActions retains each action once, replacing an earlier state when a
@@ -121,6 +133,7 @@ func (result *Result) mergeActions(actions []store.Action) {
 // bindings spell the same fields in a different letter case.
 //   - Prompt: the question template without a terminal answer hint; it may refer to .Path, .MoveID, and .BlockerID
 //   - Path: the item that would be replaced
+//   - Occupant: the item that a move or restore would replace, as it was observed for this question; the caller returns it in Request.ConfirmedOccupant with its confirmation. Nil for other questions
 //   - DefaultYes: whether an empty answer gives consent
 //   - MoveID: the move named by a combined decision, or zero for other questions
 //   - BlockerID: that move's occupying delete, or zero for other questions
@@ -130,13 +143,17 @@ type Confirmation struct {
 	DefaultYes bool   `json:"defaultYes"`
 	MoveID     int64  `json:"moveID,omitempty"`
 	BlockerID  int64  `json:"blockerID,omitempty"`
+
+	Occupant *filesystem.ObservedItem `json:"occupant,omitempty"`
 }
 
 // Run validates and carries out one request and returns its result, which may
 // accompany an error. Run does not modify the request. When the operation needs
 // confirmation, Run changes nothing and returns ErrConfirmation with
 // Result.Confirmation set; the caller proceeds by resubmitting the request with
-// Confirmed set.
+// Confirmed set and, for a Confirmation that holds an Occupant, with that
+// Occupant in ConfirmedOccupant. Run asks again when the item at the target is
+// no longer that unchanged occupant.
 //
 // For every command except config, Run opens the history database in the
 // SafeRM directory, creating it when it is absent.
@@ -177,7 +194,7 @@ func Run(ctx context.Context, request *Request) (result Result, resultErr error)
 	}
 	defer closeHistory(history, &resultErr)
 
-	return runOperation(ctx, request, home, settings, history)
+	return runOperation(ctx, request, home, &settings, history)
 }
 
 // closeHistory closes the history and joins a failure to close it into the
@@ -188,10 +205,10 @@ func closeHistory(history *store.History, resultErr *error) {
 
 // runOperation carries out a validated request for any command except config.
 // It returns ErrActionBusy for a dispose or restore of an action in progress.
-func runOperation(ctx context.Context, request *Request, home string, settings config.Settings, history *store.History) (Result, error) {
+func runOperation(ctx context.Context, request *Request, home string, settings *config.Settings, history *store.History) (Result, error) {
 	switch request.Command {
 	case Delete, Move:
-		return createAction(ctx, request, home, settings, history)
+		return createAction(ctx, request, home, settings, history, nil, false)
 	case List:
 		status, err := parseStatus(request.Status)
 		if err != nil {

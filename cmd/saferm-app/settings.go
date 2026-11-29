@@ -13,13 +13,15 @@ import (
 
 // UpdateSettings saves the supplied settings changes through config.Update and
 // returns the resulting settings.
+//
+//nolint:gocritic // A bound method takes the changes by value, so the frontend cannot pass a nil pointer.
 func (*OperationService) UpdateSettings(ctx context.Context, changes config.Settings) (config.Settings, error) {
 	homeDirectory, err := config.Home()
 	if err != nil {
 		return config.Settings{}, err
 	}
 
-	return config.Update(ctx, homeDirectory, changes)
+	return config.Update(ctx, homeDirectory, &changes)
 }
 
 // DirectoryExists reports whether the supplied path names an existing

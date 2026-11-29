@@ -28,7 +28,9 @@ func defaultConfig() (Result, error) {
 // the settings loaded from it.
 //
 // When a configuration file already exists, Setup alone keeps the file and
-// returns a notice. Setup with Reset returns ErrConfirmation with a
+// returns a notice. When something that is no file occupies its path, such as
+// a directory or a symbolic link that points nowhere, Setup alone keeps it and
+// returns ErrConfigRead. Setup with Reset returns ErrConfirmation with a
 // Confirmation, and replaces the file once the request is confirmed.
 func configure(ctx context.Context, request *Request, home string) (Result, error) {
 	if !request.Setup {
@@ -48,6 +50,15 @@ func configure(ctx context.Context, request *Request, home string) (Result, erro
 	}
 
 	if exists && !request.Reset {
+		fileInfo, inspectErr := os.Stat(configPath)
+		if inspectErr != nil {
+			return Result{}, fmt.Errorf("%q: %w: %w", configPath, errs.ErrConfigRead, inspectErr)
+		}
+
+		if !fileInfo.Mode().IsRegular() {
+			return Result{}, fmt.Errorf("%q: %w", configPath, errs.ErrConfigRead)
+		}
+
 		return Result{Notice: appstrings.Text("notice.configExists")}, nil
 	}
 

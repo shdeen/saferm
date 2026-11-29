@@ -14,7 +14,8 @@ CREATE TABLE IF NOT EXISTS actions (
     failure TEXT NOT NULL DEFAULT '',
     operation TEXT NOT NULL DEFAULT '',
     in_progress INTEGER NOT NULL DEFAULT 0,
-    blocker_id INTEGER NOT NULL DEFAULT 0
+    blocker_id INTEGER NOT NULL DEFAULT 0,
+    observed_source TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS deleted (
     action_id INTEGER PRIMARY KEY REFERENCES actions(action_id) ON DELETE CASCADE,

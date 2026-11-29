@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -26,10 +27,15 @@ var schema string
 // connection has locked.
 const databaseBusyTimeout = 5 * time.Second
 
+// claimStatement marks as in progress the action that is not in progress and
+// whose record has not changed since it was read.
+const claimStatement = `UPDATE actions SET in_progress=1,operation=?,decision=?,updated_at=?
+ WHERE action_id=? AND updated_at=? AND in_progress=0`
+
 // selectActions selects every Action field, in the order that scanAction reads
 // them, from each action joined with its deleted or moved record.
 const selectActions = `SELECT a.action_id,a.action_type,a.status,a.reason,a.requester,a.description,
- a.created_at,a.updated_at,a.resolved_at,a.review_rule,a.decision,a.failure,a.operation,a.in_progress,a.blocker_id,
+ a.created_at,a.updated_at,a.resolved_at,a.review_rule,a.decision,a.failure,a.operation,a.in_progress,a.blocker_id,a.observed_source,
  COALESCE(d.source_path,m.source_path),COALESCE(d.trash_id,''),COALESCE(d.trash_path,''),COALESCE(m.destination_path,'')
  FROM actions a LEFT JOIN deleted d USING(action_id) LEFT JOIN moved m USING(action_id)`
 
@@ -179,8 +185,7 @@ func (history *History) Get(ctx context.Context, id int64) (Action, error) {
 func (history *History) Claim(ctx context.Context, action *Action, operation, decision string) error {
 	updated := time.Now().UTC()
 
-	result, err := history.database.ExecContext(ctx, `UPDATE actions SET in_progress=1,operation=?,decision=?,updated_at=?
- WHERE action_id=? AND updated_at=? AND in_progress=0`, operation, decision, formatTime(updated), action.ID, formatTime(action.UpdatedAt))
+	result, err := history.database.ExecContext(ctx, claimStatement, operation, decision, formatTime(updated), action.ID, formatTime(action.UpdatedAt))
 	if err != nil {
 		return fmt.Errorf("%d: %w: %w", action.ID, errs.ErrDatabaseWrite, err)
 	}
@@ -190,6 +195,88 @@ func (history *History) Claim(ctx context.Context, action *Action, operation, de
 	}
 
 	action.InProgress, action.Operation, action.Decision, action.UpdatedAt = true, operation, decision, updated
+
+	return nil
+}
+
+// ClaimUnchanged claims the action as Claim does, for an operation that
+// applies only to the unchanged item of the action's request. It first takes
+// the database to itself, which waits for every other reader and writer, then
+// marks the action, checks the source as checkSource describes, and saves the
+// mark. Nothing can therefore delay the claim after the source is checked. On
+// any error, the stored action and the supplied action stay as they were.
+func (history *History) ClaimUnchanged(ctx context.Context, action *Action, operation, decision string) error {
+	connection, err := history.database.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("%d: %w: %w", action.ID, errs.ErrDatabaseWrite, err)
+	}
+
+	updated, claimErr := claimExclusively(ctx, connection, action, operation, decision)
+	if closeErr := connection.Close(); closeErr != nil {
+		claimErr = errors.Join(claimErr, fmt.Errorf("%d: %w: %w", action.ID, errs.ErrDatabaseClose, closeErr))
+	}
+
+	if claimErr != nil {
+		return claimErr
+	}
+
+	action.InProgress, action.Operation, action.Decision, action.UpdatedAt = true, operation, decision, updated
+
+	return nil
+}
+
+// claimExclusively marks the stored action as in progress inside an exclusive
+// transaction on the connection, once the action's source passes checkSource,
+// and returns the time of the mark. It rolls the transaction back on any
+// error, also for a canceled request, so that the connection never keeps an
+// open transaction.
+func claimExclusively(ctx context.Context, connection *sql.Conn, action *Action, operation, decision string) (time.Time, error) {
+	if _, err := connection.ExecContext(ctx, `BEGIN EXCLUSIVE`); err != nil {
+		return time.Time{}, fmt.Errorf("%d: %w: %w", action.ID, errs.ErrDatabaseWrite, err)
+	}
+
+	updated := time.Now().UTC()
+
+	result, err := connection.ExecContext(ctx, claimStatement, operation, decision, formatTime(updated), action.ID, formatTime(action.UpdatedAt))
+	if err != nil {
+		err = fmt.Errorf("%d: %w: %w", action.ID, errs.ErrDatabaseWrite, err)
+	} else if err = changedAction(result, action.ID); err == nil {
+		err = checkSource(action)
+	}
+
+	if err == nil {
+		if _, err = connection.ExecContext(ctx, `COMMIT`); err != nil {
+			err = fmt.Errorf("%d: %w: %w", action.ID, errs.ErrDatabaseWrite, err)
+		}
+	}
+
+	if err != nil {
+		if _, rollbackErr := connection.ExecContext(context.WithoutCancel(ctx), `ROLLBACK`); rollbackErr != nil {
+			err = errors.Join(err, fmt.Errorf("%d: %w: %w", action.ID, errs.ErrDatabaseWrite, rollbackErr))
+		}
+
+		return time.Time{}, err
+	}
+
+	return updated, nil
+}
+
+// checkSource returns ErrFileChanged when the item at the action's source no
+// longer matches the observation that the action was saved with. An action
+// that holds no observation passes: its request stands as it was recorded.
+func checkSource(action *Action) error {
+	if action.ObservedSource == nil {
+		return nil
+	}
+
+	currentSource, err := filesystem.ObserveItem(action.Source)
+	if err != nil {
+		return err
+	}
+
+	if !action.ObservedSource.Matches(&currentSource) {
+		return fmt.Errorf("%d %q: %w", action.ID, action.Source, errs.ErrFileChanged)
+	}
 
 	return nil
 }
@@ -280,14 +367,19 @@ func (history *History) upgrade(ctx context.Context) (resultErr error) {
 		return fmt.Errorf("%q: %w: %w", history.path, errs.ErrDatabaseWrite, err)
 	}
 
-	var blockerColumns int
-	if err = transaction.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('actions') WHERE name='blocker_id'`).Scan(&blockerColumns); err != nil {
-		return fmt.Errorf("%q: %w: %w", history.path, errs.ErrDatabaseRead, err)
-	}
+	for _, laterColumn := range []struct{ name, addition string }{
+		{"blocker_id", `ALTER TABLE actions ADD COLUMN blocker_id INTEGER NOT NULL DEFAULT 0`},
+		{"observed_source", `ALTER TABLE actions ADD COLUMN observed_source TEXT NOT NULL DEFAULT ''`},
+	} {
+		var columnCount int
+		if err = transaction.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('actions') WHERE name=?`, laterColumn.name).Scan(&columnCount); err != nil {
+			return fmt.Errorf("%q: %w: %w", history.path, errs.ErrDatabaseRead, err)
+		}
 
-	if blockerColumns == 0 {
-		if _, err = transaction.ExecContext(ctx, `ALTER TABLE actions ADD COLUMN blocker_id INTEGER NOT NULL DEFAULT 0`); err != nil {
-			return fmt.Errorf("%q: %w: %w", history.path, errs.ErrDatabaseWrite, err)
+		if columnCount == 0 {
+			if _, err = transaction.ExecContext(ctx, laterColumn.addition); err != nil {
+				return fmt.Errorf("%q: %w: %w", history.path, errs.ErrDatabaseWrite, err)
+			}
 		}
 	}
 
@@ -309,8 +401,19 @@ func insertAction(ctx context.Context, transaction *sql.Tx, action *Action) erro
 		resolvedAt = formatTime(action.ResolvedAt)
 	}
 
-	result, err := transaction.ExecContext(ctx, `INSERT INTO actions(action_type,status,reason,requester,description,created_at,updated_at,review_rule,operation,in_progress,resolved_at,failure,decision,blocker_id)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, action.Type, action.Status, action.Reason, action.Requester, action.Description, formatTime(action.CreatedAt), formatTime(action.UpdatedAt), action.ReviewRule, action.Operation, action.InProgress, resolvedAt, action.Failure, action.Decision, action.BlockerID)
+	observedSource := ""
+
+	if action.ObservedSource != nil {
+		encodedSource, err := json.Marshal(action.ObservedSource)
+		if err != nil {
+			return fmt.Errorf("%q: %w: %w", action.Source, errs.ErrDatabaseWrite, err)
+		}
+
+		observedSource = string(encodedSource)
+	}
+
+	result, err := transaction.ExecContext(ctx, `INSERT INTO actions(action_type,status,reason,requester,description,created_at,updated_at,review_rule,operation,in_progress,resolved_at,failure,decision,blocker_id,observed_source)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, action.Type, action.Status, action.Reason, action.Requester, action.Description, formatTime(action.CreatedAt), formatTime(action.UpdatedAt), action.ReviewRule, action.Operation, action.InProgress, resolvedAt, action.Failure, action.Decision, action.BlockerID, observedSource)
 	if err != nil {
 		return fmt.Errorf("%q: %w: %w", action.Source, errs.ErrDatabaseWrite, err)
 	}
@@ -379,15 +482,22 @@ type sqlScanner interface {
 // parses its timestamps.
 func scanAction(scanner sqlScanner) (Action, error) {
 	var (
-		action                     Action
-		created, updated, resolved string
+		action                                     Action
+		created, updated, resolved, observedSource string
 	)
 
 	err := scanner.Scan(&action.ID, &action.Type, &action.Status, &action.Reason, &action.Requester, &action.Description,
-		&created, &updated, &resolved, &action.ReviewRule, &action.Decision, &action.Failure, &action.Operation, &action.InProgress, &action.BlockerID,
+		&created, &updated, &resolved, &action.ReviewRule, &action.Decision, &action.Failure, &action.Operation, &action.InProgress, &action.BlockerID, &observedSource,
 		&action.Source, &action.TrashID, &action.TrashPath, &action.Destination)
 	if err != nil {
 		return Action{}, fmt.Errorf("%w: %w", errs.ErrDatabaseRead, err)
+	}
+
+	if observedSource != "" {
+		action.ObservedSource = &filesystem.ObservedItem{}
+		if err = json.Unmarshal([]byte(observedSource), action.ObservedSource); err != nil {
+			return Action{}, fmt.Errorf("%d: %w: %w", action.ID, errs.ErrDatabaseRead, err)
+		}
 	}
 
 	for _, timestamp := range []struct {

@@ -12,9 +12,10 @@ import (
 )
 
 // purge permanently removes the trash item of each requested action through
-// purgeAction. It records each failure as a problem in the result, continues
-// with the remaining actions, and returns ErrBatchPartial when any failed.
-func purge(ctx context.Context, request *Request, home string, settings config.Settings, history *store.History) (Result, error) {
+// purgeAction. It records each failure as a problem in the result, in its
+// literal form, continues with the remaining actions, and returns
+// ErrBatchPartial when any failed.
+func purge(ctx context.Context, request *Request, home string, settings *config.Settings, history *store.History) (Result, error) {
 	result := Result{Actions: make([]store.Action, 0, len(request.IDs))}
 	for _, idText := range request.IDs {
 		actionID, err := parseID(idText)
@@ -31,7 +32,7 @@ func purge(ctx context.Context, request *Request, home string, settings config.S
 		}
 
 		if err != nil {
-			result.Problems = append(result.Problems, err.Error())
+			result.Problems = append(result.Problems, errs.Unescape(err.Error()))
 		}
 	}
 
@@ -46,7 +47,7 @@ func purge(ctx context.Context, request *Request, home string, settings config.S
 // delete and records the action as purged. It returns ErrActionBusy for an
 // action in progress, ErrActionResolved for any other type or status, and
 // ErrFileMissing when the trash item does not exist.
-func purgeAction(ctx context.Context, home string, settings config.Settings, history *store.History, action *store.Action) (Result, error) {
+func purgeAction(ctx context.Context, home string, settings *config.Settings, history *store.History, action *store.Action) (Result, error) {
 	if action.InProgress {
 		return Result{}, fmt.Errorf("%d: %w", action.ID, errs.ErrActionBusy)
 	}
@@ -80,9 +81,9 @@ func purgeAction(ctx context.Context, home string, settings config.Settings, his
 
 // cleanup deletes the history record of every action that cleanupEligible
 // accepts and returns the IDs of the deleted records. It removes no files. It
-// records each failure as a problem in the result and returns ErrBatchPartial
-// when any occurred.
-func cleanup(ctx context.Context, request *Request, home string, settings config.Settings, history *store.History) (Result, error) {
+// records each failure as a problem in the result, in its literal form, and
+// returns ErrBatchPartial when any occurred.
+func cleanup(ctx context.Context, request *Request, home string, settings *config.Settings, history *store.History) (Result, error) {
 	days, err := settings.Retention()
 	if err != nil {
 		return Result{}, err
@@ -107,7 +108,7 @@ func cleanup(ctx context.Context, request *Request, home string, settings config
 		}
 
 		if inspectErr != nil {
-			result.Problems = append(result.Problems, inspectErr.Error())
+			result.Problems = append(result.Problems, errs.Unescape(inspectErr.Error()))
 		}
 	}
 
@@ -125,7 +126,7 @@ func cleanup(ctx context.Context, request *Request, home string, settings config
 //   - a completed or failed action is decided by inspectRecovery
 //
 // It returns ErrActionBusy for an action in progress.
-func cleanupEligible(action *store.Action, home string, settings config.Settings, days int, orphans bool) (bool, error) {
+func cleanupEligible(action *store.Action, home string, settings *config.Settings, days int, orphans bool) (bool, error) {
 	if action.InProgress {
 		return false, fmt.Errorf("%d: %w", action.ID, errs.ErrActionBusy)
 	}
@@ -150,7 +151,7 @@ func cleanupEligible(action *store.Action, home string, settings config.Settings
 //   - any other completed move is eligible once expired, and any other completed delete is not eligible
 //   - a failed action whose item exists is not eligible
 //   - any other failed action is eligible once expired, or when orphaned records are included and its source is also missing
-func inspectRecovery(action *store.Action, home string, settings config.Settings, expired, orphans bool) (bool, error) {
+func inspectRecovery(action *store.Action, home string, settings *config.Settings, expired, orphans bool) (bool, error) {
 	destination, err := storedDestination(action, home, settings)
 	if err != nil {
 		return false, err

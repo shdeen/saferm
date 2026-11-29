@@ -1,6 +1,6 @@
 // Package desktop connects the GUI and SafeRM Notify to the operating system:
 // handing a launch to a running instance, registering SafeRM Notify to start at
-// login, opening the GUI for a review, and logging errors.
+// login, opening the GUI for an action, and logging errors.
 package desktop
 
 import (
@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 
 	"github.com/shdeen/saferm/internal/config"
 	"github.com/shdeen/saferm/internal/errs"
@@ -72,40 +71,6 @@ func notifierExecutablePath(guiExecutable string) string {
 	}
 
 	return filepath.Join(filepath.Dir(guiExecutable), notifierName)
-}
-
-// Review starts the GUI executable that is packaged with the running SafeRM Notify,
-// passing --review and the action ID. It returns ErrInputInvalid for a
-// nonpositive ID.
-func Review(actionID int64) error {
-	if actionID <= 0 {
-		return errs.ErrInputInvalid
-	}
-
-	notifierExecutable, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("%w: %w", errs.ErrApplicationLaunch, err)
-	}
-
-	guiDirectory := filepath.Dir(notifierExecutable)
-	guiName := "saferm-app"
-
-	switch runtime.GOOS {
-	case "darwin":
-		guiDirectory = filepath.Clean(filepath.Join(guiDirectory, "..", "..", "..", "..", "..", "MacOS"))
-	case "windows":
-		guiName += ".exe"
-	}
-
-	// #nosec G204 -- The executable is the installed GUI beside this SafeRM Notify executable; the argument is a validated integer.
-	command := exec.Command(filepath.Join(guiDirectory, guiName), "--review", strconv.FormatInt(actionID, 10)) //nolint:noctx // The independent GUI must outlive this SafeRM Notify process.
-
-	if err = command.Start(); err != nil {
-		return fmt.Errorf("%d: %w: %w", actionID, errs.ErrApplicationLaunch, err)
-	}
-	go waitProcess(command)
-
-	return nil
 }
 
 // waitProcess waits for the started process to exit and logs its failure.

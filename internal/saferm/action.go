@@ -20,34 +20,49 @@ import (
 
 // createAction carries out a delete or move request. When a review rule makes
 // the request need approval, it records a pending action, pushes the action's
-// ID to SafeRM Notify, and transfers nothing. The result then carries a warning
-// for each directory that the review check could not read, and the saved
-// action comes with ErrRuleMalformed when the rules hold a malformed pattern.
-// Move replacement first preserves its occupant through a linked delete.
+// ID to SafeRM Notify as notifyPending decides, and transfers nothing. The
+// result then carries a warning for each directory that the review check could
+// not read, and the saved action comes with ErrRuleMalformed when the rules
+// hold a malformed pattern. A move to an occupied destination goes through
+// replaceMove, which first preserves the occupant through a linked delete, and
+// a move that inspectDestination refuses changes nothing.
 // Ordinary unreviewed actions transfer before their outcome is recorded.
-func createAction(ctx context.Context, request *Request, home string, settings config.Settings, history *store.History) (Result, error) {
+//
+// An expected source that is not nil is the observation of the item that the
+// caller's user agreed to delete. createAction then returns ErrFileChanged,
+// and records and transfers nothing, when the source no longer matches it once
+// the review of the source is done; the action is saved with that observation.
+// An unannounced delete that is saved pending is not pushed to SafeRM Notify,
+// because its caller shows the pending delete to the user itself.
+func createAction(ctx context.Context, request *Request, home string, settings *config.Settings, history *store.History, expectedSource *filesystem.ObservedItem, isUnannounced bool) (Result, error) {
 	action, warnings, err := prepareAction(request, home, settings)
 	if err != nil {
 		return Result{}, err
 	}
 
-	if request.Command == Move && request.Overwrite {
-		occupied, inspectErr := filesystem.Exists(action.Destination)
-		if inspectErr != nil {
-			return Result{}, inspectErr
+	if expectedSource != nil {
+		if !expectedSource.Matches(action.ObservedSource) {
+			return Result{}, fmt.Errorf("%q: %w", action.Source, errs.ErrFileChanged)
 		}
 
-		if occupied {
-			result, replaceErr := replaceMove(ctx, request, home, settings, history, &action)
-			if action.ID == 0 {
-				return result, replaceErr
-			}
+		action.ObservedSource = expectedSource
+	}
 
-			// The move was saved, so its warnings and a malformed rule are reported.
-			result.Problems = append(warnings, result.Problems...)
+	isOccupied, err := inspectDestination(request, &action)
+	if err != nil {
+		return Result{}, err
+	}
 
-			return result, errors.Join(replaceErr, review.Validate(settings.RequireReview))
+	if isOccupied {
+		result, replaceErr := replaceMove(ctx, request, home, settings, history, &action)
+		if action.ID == 0 {
+			return result, replaceErr
 		}
+
+		// The move was saved, so its warnings and a malformed rule are reported.
+		result.Problems = append(warnings, result.Problems...)
+
+		return result, errors.Join(replaceErr, review.Validate(settings.RequireReview))
 	}
 
 	if action.ReviewRule != "" {
@@ -55,7 +70,9 @@ func createAction(ctx context.Context, request *Request, home string, settings c
 			return Result{}, err
 		}
 
-		notifyPending(ctx, home, action.ID)
+		if !isUnannounced {
+			notifyPending(ctx, request, home, settings, action.ID)
+		}
 
 		return Result{Actions: []store.Action{action}, Problems: warnings}, review.Validate(settings.RequireReview)
 	}
@@ -63,10 +80,34 @@ func createAction(ctx context.Context, request *Request, home string, settings c
 	return runRecordedAction(ctx, home, settings, history, &action)
 }
 
+// inspectDestination reports whether the destination of a move is occupied; a
+// delete has none. It returns ErrFileChanged for a move that answers a
+// replacement question while the destination that it now resolves is free:
+// the occupant of the question is gone.
+func inspectDestination(request *Request, action *store.Action) (bool, error) {
+	if request.Command != Move {
+		return false, nil
+	}
+
+	isOccupied, err := filesystem.Exists(action.Destination)
+	if err != nil {
+		return false, err
+	}
+
+	if !isOccupied && request.ConfirmedOccupant != nil {
+		return false, fmt.Errorf("%q: %w", request.ConfirmedOccupant.Path, errs.ErrFileChanged)
+	}
+
+	return isOccupied, nil
+}
+
 // replaceMove prepares an ordinary occupying delete and asks for replacement
-// consent before any changes. An unreviewed delete transfers before the linked
-// pair is saved; the moving source stays untouched until that save succeeds.
-func replaceMove(ctx context.Context, request *Request, home string, settings config.Settings, history *store.History, moved *store.Action) (Result, error) {
+// consent before any changes, unless the request is forced or is confirmed
+// for the unchanged item that occupies the destination now. The delete is
+// saved with that item's observation, which an approval later requires. An
+// unreviewed delete transfers before the linked pair is saved; the moving
+// source stays untouched until that save succeeds.
+func replaceMove(ctx context.Context, request *Request, home string, settings *config.Settings, history *store.History, moved *store.Action) (Result, error) {
 	deleteRequest := Request{Command: Delete, Source: moved.Destination, Reason: moved.Reason, Requester: moved.Requester, Description: moved.Description}
 
 	deleted, warnings, err := prepareAction(&deleteRequest, home, settings)
@@ -78,11 +119,16 @@ func replaceMove(ctx context.Context, request *Request, home string, settings co
 		return Result{}, err
 	}
 
-	if !request.Force && !request.Confirmed {
-		return Result{Confirmation: &Confirmation{Prompt: appstrings.Text("prompt.moveOverwrite"), Path: moved.Destination}}, errs.ErrConfirmation
+	occupant, err := filesystem.ObserveItem(moved.Destination)
+	if err != nil {
+		return Result{}, err
 	}
 
-	moved.Status = store.Pending
+	if !request.consents(&occupant) {
+		return Result{Confirmation: &Confirmation{Prompt: appstrings.Text("prompt.moveOverwrite"), Path: moved.Destination, Occupant: &occupant}}, errs.ErrConfirmation
+	}
+
+	deleted.ObservedSource, moved.Status = &occupant, store.Pending
 
 	if deleted.ReviewRule == "" {
 		err = transferItem(ctx, home, settings, &deleted)
@@ -95,7 +141,7 @@ func replaceMove(ctx context.Context, request *Request, home string, settings co
 		deleted.Resolve(status, err)
 	}
 
-	result, err := finishReplacement(ctx, home, settings, history, moved, &deleted, err)
+	result, err := finishReplacement(ctx, request, home, settings, history, moved, &deleted, err)
 	if deleted.ID != 0 {
 		// The occupying delete was saved, so its warnings belong in the result.
 		result.Problems = append(result.Problems, warnings...)
@@ -107,7 +153,7 @@ func replaceMove(ctx context.Context, request *Request, home string, settings co
 // checkReplacementTrash refuses a replacement that would move its own trash
 // directory or any link used to reach it. Invalid link chains fail before the
 // path inspection, which accepts directories that have not been created yet.
-func checkReplacementTrash(sourcePath, home string, settings config.Settings) error {
+func checkReplacementTrash(sourcePath, home string, settings *config.Settings) error {
 	trashPath, err := settings.Trash(home)
 	if err != nil {
 		return err
@@ -171,9 +217,10 @@ func checkTrashPath(sourcePath, trashPath string, checkedPaths map[string]bool) 
 }
 
 // finishReplacement saves the linked pair and applies its occupying delete's
-// outcome. Notifications refer only to committed actions still pending. The
-// result keeps move-first order and preserves recovery data after save failure.
-func finishReplacement(ctx context.Context, home string, settings config.Settings, history *store.History, moved, deleted *store.Action, operationErr error) (Result, error) {
+// outcome. Notifications refer only to committed actions still pending, and
+// the request that made the move decides whether they are sent. The result
+// keeps move-first order and preserves recovery data after save failure.
+func finishReplacement(ctx context.Context, request *Request, home string, settings *config.Settings, history *store.History, moved, deleted *store.Action, operationErr error) (Result, error) {
 	recordContext := ctx
 	if deleted.Status != store.Pending {
 		recordContext = context.WithoutCancel(ctx)
@@ -194,7 +241,7 @@ func finishReplacement(ctx context.Context, home string, settings config.Setting
 
 	result := Result{Actions: []store.Action{*moved, *deleted}}
 	if deleted.Status == store.Pending {
-		notifyPending(ctx, home, deleted.ID)
+		notifyPending(ctx, request, home, settings, deleted.ID)
 	} else {
 		dependents, dependentErr := applyBlockerOutcome(ctx, home, settings, history, deleted)
 		result.mergeActions(dependents.Actions)
@@ -203,28 +250,36 @@ func finishReplacement(ctx context.Context, home string, settings config.Setting
 	}
 
 	if result.Actions[0].Status == store.Pending {
-		notifyPending(ctx, home, moved.ID)
+		notifyPending(ctx, request, home, settings, moved.ID)
 	}
 
 	return result, operationErr
 }
 
-// notifyPending delivers a saved pending action's ID to the optional SafeRM Notify,
-// reporting delivery failure without changing the action's outcome.
-func notifyPending(ctx context.Context, home string, actionID int64) {
+// notifyPending delivers a saved pending action's ID to the optional SafeRM
+// Notify, reporting delivery failure without changing the action's outcome.
+// It delivers nothing for an action that the command line saved while the
+// settings keep such actions from the notifier.
+func notifyPending(ctx context.Context, request *Request, home string, settings *config.Settings, actionID int64) {
+	if request.CLI && settings.CLINoNotify != nil && *settings.CLINoNotify {
+		return
+	}
+
 	if err := notify.Send(context.WithoutCancel(ctx), home, actionID); err != nil {
 		slog.Warn(appstrings.Text("notification.delivery"), "operation", actionID, "error", err)
 	}
 }
 
 // prepareAction resolves and checks the paths of a delete or move request and
-// returns the action to record, marked pending when a review rule makes the
-// request need approval. It also returns a warning for each directory inside
-// the source that the review check could not read. It changes no files. It
+// returns the action to record. The action holds the observation of its
+// source and is marked pending, with the rule, when a review rule makes the
+// request need approval; the warnings of that review come with it. It changes
+// no files. It
 // returns ErrFileOverlap when the source is the history database or contains
 // it, and an error when the parent of a move's destination is not an existing
-// directory.
-func prepareAction(request *Request, home string, settings config.Settings) (store.Action, []string, error) {
+// directory. An occupied move destination is no error here; createAction
+// replaces its occupant with consent.
+func prepareAction(request *Request, home string, settings *config.Settings) (store.Action, []string, error) {
 	action := store.Action{Type: request.Command, Reason: request.Reason, Requester: request.Requester, Description: request.Description, Operation: request.Command}
 
 	source, err := filesystem.Resolve(request.Source, home)
@@ -239,7 +294,7 @@ func prepareAction(request *Request, home string, settings config.Settings) (sto
 		return action, nil, err
 	}
 
-	sourceInfo, err := filesystem.CheckTransfer(source, destination, request.Command == Move && request.Overwrite)
+	sourceInfo, err := filesystem.CheckTransfer(source, destination, request.Command == Move)
 	if err != nil {
 		return action, nil, err
 	}
@@ -264,26 +319,52 @@ func prepareAction(request *Request, home string, settings config.Settings) (sto
 		}
 	}
 
-	reviewRule, unreadableDirectories := review.Match(settings.RequireReview, source, sourceInfo.IsDir(), home)
-	if reviewRule != "" {
-		action.ReviewRule, action.Status = reviewRule, store.Pending
+	reviewRule, observedSource, warnings, err := reviewSource(settings, source, sourceInfo.IsDir(), home)
+	if err != nil {
+		return action, nil, err
 	}
 
-	var warnings []string
-	for _, directory := range unreadableDirectories {
-		warnings = append(warnings, fmt.Sprintf(appstrings.Text("warning.unreadable"), directory))
+	action.ReviewRule, action.ObservedSource = reviewRule, observedSource
+	if reviewRule != "" {
+		action.Status = store.Pending
 	}
 
 	return action, warnings, nil
 }
 
+// reviewSource returns the review rule that makes a request for the source
+// need approval, or no rule, and the observation of the source, taken once
+// that review is done, which a later approval requires. It also returns a
+// warning for each directory inside the source that the review check could
+// not read, with the directory's path in its literal form.
+func reviewSource(settings *config.Settings, source string, isDirectory bool, home string) (reviewRule string, observedSource *filesystem.ObservedItem, warnings []string, resultErr error) {
+	reviewRule, unreadableDirectories := review.Match(settings.RequireReview, source, isDirectory, home)
+
+	observed, err := filesystem.ObserveItem(source)
+	if err != nil {
+		return "", nil, nil, err
+	}
+
+	for _, directory := range unreadableDirectories {
+		warnings = append(warnings, errs.Unescape(fmt.Sprintf(appstrings.Text("warning.unreadable"), directory)))
+	}
+
+	return reviewRule, &observed, warnings, nil
+}
+
 // actionDestination returns the path that would receive the request's source:
-// the resolved destination for a move, or a newly named item in the trash
-// directory for a delete. It stores the move's destination, or the delete's
-// trash directory and item name, in the action.
-func actionDestination(request *Request, home string, settings config.Settings, action *store.Action) (string, error) {
+// for a move, the resolved destination or, when a file moves to an existing
+// directory, the item of the file's name inside it; for a delete, a newly
+// named item in the trash directory. It stores the move's destination, or the
+// delete's trash directory and item name, in the action, whose Source must be
+// resolved already.
+func actionDestination(request *Request, home string, settings *config.Settings, action *store.Action) (string, error) {
 	if request.Command == Move {
 		destination, err := filesystem.Resolve(request.Destination, home)
+		if err == nil {
+			destination, err = filesystem.ResolveMove(action.Source, destination)
+		}
+
 		action.Destination = destination
 
 		return destination, err
@@ -304,7 +385,7 @@ func actionDestination(request *Request, home string, settings config.Settings, 
 // runRecordedAction transfers the action's source to the path that
 // storedDestination returns, creating the trash directory first for a delete,
 // and records the outcome through finishAction.
-func runRecordedAction(ctx context.Context, home string, settings config.Settings, history *store.History, action *store.Action) (Result, error) {
+func runRecordedAction(ctx context.Context, home string, settings *config.Settings, history *store.History, action *store.Action) (Result, error) {
 	err := transferItem(ctx, home, settings, action)
 
 	return finishAction(ctx, history, action, store.Completed, err)
@@ -312,21 +393,19 @@ func runRecordedAction(ctx context.Context, home string, settings config.Setting
 
 // transferItem transfers an ordinary delete or move without recording its
 // outcome. A delete creates its trash directory before transferring the item.
-func transferItem(ctx context.Context, home string, settings config.Settings, action *store.Action) error {
+func transferItem(ctx context.Context, home string, settings *config.Settings, action *store.Action) error {
 	destination, err := storedDestination(action, home, settings)
-	if err == nil && action.Type == Delete {
-		err = os.MkdirAll(filepath.Dir(destination), filesystem.PrivateDirectoryMode)
-	}
-
-	if err == nil {
-		err = filesystem.Transfer(ctx, action.Source, destination)
-	}
-
 	if err != nil {
-		err = fmt.Errorf("%q: %w: %w", action.Source, errs.ErrFileTransfer, err)
+		return err
 	}
 
-	return err
+	if action.Type == Delete {
+		if err := os.MkdirAll(filepath.Dir(destination), filesystem.PrivateDirectoryMode); err != nil {
+			return fmt.Errorf("%q: %w: %w", action.Source, errs.ErrFileTransfer, err)
+		}
+	}
+
+	return filesystem.Transfer(ctx, action.Source, destination)
 }
 
 // storedDestination returns the path that receives the action's item: the
@@ -334,7 +413,7 @@ func transferItem(ctx context.Context, home string, settings config.Settings, ac
 // currently configured trash directory for a delete. It returns
 // ErrActionAmbiguous when the recorded name of the trash item is not a plain
 // file name.
-func storedDestination(action *store.Action, home string, settings config.Settings) (string, error) {
+func storedDestination(action *store.Action, home string, settings *config.Settings) (string, error) {
 	if action.Type == Move {
 		return action.Destination, nil
 	}
@@ -354,7 +433,7 @@ func storedDestination(action *store.Action, home string, settings config.Settin
 // decide applies a pending action's decision and propagates its outcome to
 // dependents. A move whose delete is pending first needs combined consent.
 // Resubmitted requests use the records just read by Run.
-func decide(ctx context.Context, request *Request, home string, settings config.Settings, history *store.History, action *store.Action) (Result, error) {
+func decide(ctx context.Context, request *Request, home string, settings *config.Settings, history *store.History, action *store.Action) (Result, error) {
 	if action.Status != store.Pending {
 		return Result{}, fmt.Errorf("%d: %w", action.ID, errs.ErrActionResolved)
 	}
@@ -380,7 +459,7 @@ func decide(ctx context.Context, request *Request, home string, settings config.
 // decideBlocked asks before deciding a pending occupying delete. Combined
 // approval also permits the named move's source review, but never executes a
 // move that propagation already attempted. Errors retain completed results.
-func decideBlocked(ctx context.Context, request *Request, home string, settings config.Settings, history *store.History, moved, deleted *store.Action) (Result, error) {
+func decideBlocked(ctx context.Context, request *Request, home string, settings *config.Settings, history *store.History, moved, deleted *store.Action) (Result, error) {
 	if !request.Confirmed {
 		promptKey := "prompt.blockedApprove"
 		if request.Decision == store.DenyDecision {
@@ -415,11 +494,15 @@ func decideBlocked(ctx context.Context, request *Request, home string, settings 
 }
 
 // decideAction preflights and claims one pending action before applying an
-// explicit approval or denial. A preliminary refusal leaves it pending.
-func decideAction(ctx context.Context, decision, home string, settings config.Settings, history *store.History, action *store.Action) (Result, error) {
+// explicit approval or denial. A preliminary refusal leaves it pending. So
+// does an approval whose source is no longer the unchanged item of the
+// request, which History.ClaimUnchanged refuses while it claims the action.
+func decideAction(ctx context.Context, decision, home string, settings *config.Settings, history *store.History, action *store.Action) (Result, error) {
 	if action.InProgress {
 		return Result{Actions: []store.Action{*action}}, fmt.Errorf("%d: %w", action.ID, errs.ErrActionBusy)
 	}
+
+	var claimErr error
 
 	if decision == store.ApproveDecision {
 		destination, err := storedDestination(action, home, settings)
@@ -430,15 +513,19 @@ func decideAction(ctx context.Context, decision, home string, settings config.Se
 		if _, err = filesystem.CheckTransfer(action.Source, destination, false); err != nil {
 			return Result{Actions: []store.Action{*action}}, err
 		}
+
+		claimErr = history.ClaimUnchanged(ctx, action, action.Type, decision)
+	} else {
+		claimErr = history.Claim(ctx, action, action.Type, decision)
 	}
 
-	if err := history.Claim(ctx, action, action.Type, decision); err != nil {
+	if claimErr != nil {
 		currentAction, readErr := history.Get(ctx, action.ID)
 		if readErr == nil {
 			*action = currentAction
 		}
 
-		return Result{Actions: []store.Action{*action}}, errors.Join(err, readErr)
+		return Result{Actions: []store.Action{*action}}, errors.Join(claimErr, readErr)
 	}
 
 	if decision == store.DenyDecision {
@@ -451,7 +538,7 @@ func decideAction(ctx context.Context, decision, home string, settings config.Se
 // applyBlockerOutcome resolves pending dependents after completion, denial or
 // failure. Source review still requires its own approval. Each dependent is
 // visited once; a busy or failed decision does not prevent other decisions.
-func applyBlockerOutcome(ctx context.Context, home string, settings config.Settings, history *store.History, blocker *store.Action) (Result, error) {
+func applyBlockerOutcome(ctx context.Context, home string, settings *config.Settings, history *store.History, blocker *store.Action) (Result, error) {
 	var (
 		result    Result
 		resultErr error
@@ -525,47 +612,52 @@ func denyBlocked(ctx context.Context, history *store.History, action, blocker *s
 }
 
 // restore transfers the item of a completed or failed action back to its source
-// path and records the action as restored. A confirmed replacement first
-// deletes the occupant recoverably and records that delete. The returned
-// actions put the occupying delete before the original action.
+// path and records the action as restored. When the source path is occupied,
+// a request that is forced or confirmed for that path first deletes the
+// occupant recoverably and records that delete. The returned actions put the occupying delete before
+// the original action.
+//
+// A restore that answers a replacement question returns ErrFileChanged, and
+// changes nothing, when the source path is free: the occupant of the question
+// is gone.
 //
 // When the source path is occupied, restore returns the first of the following
 // that applies:
-//   - ErrFileExists, unless the request allows overwriting
 //   - ErrActionAmbiguous, for a failed action
-//   - ErrConfirmation with a Confirmation, unless the request is forced or confirmed
-//   - the error that creating the occupying delete reports, with that delete,
-//     as happens while a review rule is malformed
-//   - ErrRestorePending with the occupying delete, when that delete needs approval
+//   - ErrConfirmation with a Confirmation, unless the request is forced or is confirmed for the unchanged item at that path
+//   - ErrRestorePending with the occupying delete, when that delete needs
+//     approval; the error names the delete's ID and review rule, and is joined
+//     with any error that creating the delete reported, as happens while a
+//     review rule is malformed
+//   - the error that creating the occupying delete reports
 //
 // A failed occupying delete or its recording leaves the original unclaimed.
 // Later failures retain the completed delete in the partial result.
-func restore(ctx context.Context, request *Request, home string, settings config.Settings, history *store.History, action *store.Action) (Result, error) {
-	destination, occupied, err := checkRestore(request, home, settings, action)
+func restore(ctx context.Context, request *Request, home string, settings *config.Settings, history *store.History, action *store.Action) (Result, error) {
+	destination, occupied, err := checkRestore(home, settings, action)
 	if err != nil {
 		return Result{}, err
 	}
 
-	if occupied && !request.Force && !request.Confirmed {
-		return Result{Actions: []store.Action{*action}, Confirmation: &Confirmation{Prompt: appstrings.Text("prompt.restoreOverwrite"), Path: action.Source}}, errs.ErrConfirmation
+	if !occupied && request.ConfirmedOccupant != nil {
+		return Result{}, fmt.Errorf("%q: %w", request.ConfirmedOccupant.Path, errs.ErrFileChanged)
 	}
 
 	var result Result
 
 	if occupied {
-		if err := checkReplacementTrash(destination, home, settings); err != nil {
-			return Result{}, err
+		occupant, observeErr := filesystem.ObserveItem(action.Source)
+		if observeErr != nil {
+			return Result{}, observeErr
 		}
 
-		deleteRequest := Request{Command: Delete, Source: action.Source, Reason: fmt.Sprintf(appstrings.Text("reason.restoreOverwrite"), action.ID)}
+		if !request.consents(&occupant) {
+			return Result{Actions: []store.Action{*action}, Confirmation: &Confirmation{Prompt: appstrings.Text("prompt.restoreOverwrite"), Path: action.Source, Occupant: &occupant}}, errs.ErrConfirmation
+		}
 
-		result, err = createAction(ctx, &deleteRequest, home, settings, history)
+		result, err = deleteOccupant(ctx, request, home, settings, history, action, destination, &occupant)
 		if err != nil {
 			return result, err
-		}
-
-		if result.Actions[0].Status == store.Pending {
-			return result, fmt.Errorf(appstrings.Text("error.restorePendingDetail"), result.Actions[0].ID, errs.ErrRestorePending) //nolint:err113 // The catalog's %w wraps the static sentinel; copy remains externalized.
 		}
 	}
 
@@ -580,10 +672,42 @@ func restore(ctx context.Context, request *Request, home string, settings config
 	return result, err
 }
 
+// deleteOccupant deletes the item that occupies a restored action's source
+// path, under the ordinary delete rules, and returns the recorded delete. It
+// deletes only the occupant that the restore's consent was given for, as
+// createAction describes for an expected source. The
+// request that asked for the restore decides whether a pending delete is
+// pushed to SafeRM Notify. When the delete needs approval, the occupant stays
+// in place and deleteOccupant returns ErrRestorePending with the delete's ID
+// and review rule, joined with any error that creating the delete reported.
+func deleteOccupant(ctx context.Context, request *Request, home string, settings *config.Settings, history *store.History, action *store.Action, storedItem string, occupant *filesystem.ObservedItem) (Result, error) {
+	if err := checkReplacementTrash(storedItem, home, settings); err != nil {
+		return Result{}, err
+	}
+
+	deleteRequest := Request{Command: Delete, Source: action.Source, Reason: fmt.Sprintf(appstrings.Text("reason.restoreOverwrite"), action.ID), CLI: request.CLI}
+
+	result, err := createAction(ctx, &deleteRequest, home, settings, history, occupant, request.Foreground)
+	if len(result.Actions) == 0 || result.Actions[0].Status != store.Pending {
+		return result, err
+	}
+
+	pendingErr := fmt.Errorf(appstrings.Text("error.restorePendingDetail"), result.Actions[0].ID, errs.ErrRestorePending, result.Actions[0].ReviewRule) //nolint:err113 // The catalog's %w wraps the static sentinel; copy remains externalized.
+
+	return result, errors.Join(pendingErr, err)
+}
+
 // checkRestore validates the original action and its current paths without
 // changing either. It returns the stored item's location and whether the
-// original path is occupied. Failed actions cannot replace an occupant.
-func checkRestore(request *Request, home string, settings config.Settings, action *store.Action) (destination string, occupied bool, resultErr error) {
+// original path is occupied. It returns ErrActionPending for an action that
+// still awaits its decision, ErrActionResolved for any other action that is
+// neither completed nor failed, and ErrActionAmbiguous for a failed action
+// whose original path is occupied.
+func checkRestore(home string, settings *config.Settings, action *store.Action) (destination string, occupied bool, resultErr error) {
+	if action.Status == store.Pending {
+		return "", false, fmt.Errorf(appstrings.Text("error.actionPendingDetail"), action.ID, errs.ErrActionPending) //nolint:err113 // The catalog's %w wraps the static sentinel; copy remains externalized.
+	}
+
 	if action.Status != store.Completed && action.Status != store.Failed {
 		return "", false, fmt.Errorf("%d: %w", action.ID, errs.ErrActionResolved)
 	}
@@ -593,7 +717,7 @@ func checkRestore(request *Request, home string, settings config.Settings, actio
 		return "", false, err
 	}
 
-	if _, err = filesystem.CheckTransfer(destination, action.Source, request.Overwrite); err != nil {
+	if _, err = filesystem.CheckTransfer(destination, action.Source, true); err != nil {
 		return "", false, err
 	}
 

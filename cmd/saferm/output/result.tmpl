@@ -2,42 +2,45 @@
 {{end}}
 {{define "notice"}}{{.}}
 {{end}}
-{{define "summary"}}{{range .Actions}}Action {{.ID}}: {{operation .Type}} — {{status .Status}}
+{{define "trashPath"}}Historical trash path: {{.TrashPath}}
+{{end}}
+{{define "summary"}}{{range .Actions}}{{if .ID}}Action {{.ID}}{{else}}{{appstring "display.unrecorded"}}{{end}}: {{operation .Type}} — {{status .Status}}
 Source: {{.Source}}
 {{if .Destination}}Destination: {{.Destination}}
 {{end}}{{if .TrashID}}Trash item: {{.TrashID}}
-{{end}}{{if and (eq .Status 2) .ReviewRule}}Approval required by rule: {{.ReviewRule}}
+{{if not .ID}}{{template "trashPath" .}}{{end}}{{end}}{{if and (eq .Status 2) .ReviewRule}}Approval required by rule: {{.ReviewRule}}
 {{end}}{{if .BlockerID}}{{appstring "display.blocker"}}: {{.BlockerID}}
 {{end}}{{if .InProgress}}The recorded operation is in progress or was interrupted.
 {{end}}{{end}}{{range .Problems}}{{.}}
 {{end}}{{end}}
-{{define "list"}}ID	Date	Operation	Status	Source
-{{range .Actions}}{{.ID}}	{{date .CreatedAt}}	{{operation .Type}}	{{status .Status}}	{{.Source}}
-{{else}}No recorded actions.
+{{define "list"}}{{if .Actions}}{{appstring "listHeading.id"}}{{"\t"}}{{appstring "listHeading.date"}}{{"\t"}}{{appstring "listHeading.type"}}{{"\t"}}{{appstring "listHeading.status"}}{{"\t"}}{{appstring "listHeading.requester"}}{{"\t"}}{{appstring "listHeading.reason"}}{{"\t"}}{{appstring "listHeading.paths"}}
+{{range .Actions}}{{.ID}}{{"\t"}}{{date "display.shortDate" .CreatedAt}}{{"\t"}}{{appstring (print "listType." .Type)}}{{"\t"}}{{status .Status}}{{"\t"}}{{words .Requester}}{{"\t"}}{{words .Reason}}{{"\t"}}{{paths .}}
+{{end}}{{else}}No recorded actions.
 {{end}}{{end}}
+{{define "omitted"}}{{.}}
+{{end}}
 {{define "view"}}{{range .Actions}}Action: {{.ID}}
 Operation: {{operation .Type}}
 Status: {{status .Status}}
 Source: {{.Source}}
 {{if .Destination}}Destination: {{.Destination}}
 {{end}}{{if .TrashID}}Trash item: {{.TrashID}}
-Historical trash path: {{.TrashPath}}
-{{end}}Reason: {{.Reason}}
+{{template "trashPath" .}}{{end}}Reason: {{.Reason}}
 Requester: {{value .Requester}}
 Description: {{value .Description}}
-Created: {{date .CreatedAt}}
-Updated: {{date .UpdatedAt}}
-Resolved: {{date .ResolvedAt}}
+Created: {{date "display.date" .CreatedAt}}
+Updated: {{date "display.date" .UpdatedAt}}
+Resolved: {{date "display.date" .ResolvedAt}}
 Review rule: {{value .ReviewRule}}
 {{if .BlockerID}}{{appstring "display.blocker"}}: {{.BlockerID}}
 {{end}}Decision: {{value .Decision}}
 Last operation: {{value .Operation}}
 In progress: {{.InProgress}}
-Failure: {{value .Failure}}
+Failure: {{value (literal .Failure)}}
 {{end}}{{end}}
 {{define "config"}}{{appstring "config.title"}}
 {{appstring "config.separator"}}
-{{if .External}}{{configField (appstring "config.source") .Path}}{{else}}{{configField (appstring "config.source") (appstring "display.embedded")}}{{end}}{{configField (appstring "config.trash") .TrashPath}}{{invalidValue .InvalidTrashPath}}{{configField (appstring "config.retention") .RetainPeriod}}{{invalidValue .InvalidRetainPeriod}}{{configField (appstring "config.review") .RequireReview}}{{end}}
+{{if .External}}{{configField (appstring "config.source") .Path}}{{else}}{{configField (appstring "config.source") (appstring "display.embedded")}}{{end}}{{configField (appstring "config.trash") .TrashPath}}{{invalidValue .InvalidTrashPath}}{{configField (appstring "config.retention") .RetainPeriod}}{{invalidValue .InvalidRetainPeriod}}{{configField (appstring "config.review") .RequireReview}}{{configField (appstring "config.limit") .ListLimit}}{{invalidValue .InvalidListLimit}}{{configField (appstring "config.notify") .CLINoNotify}}{{invalidValue .InvalidCLINoNotify}}{{end}}
 {{define "cleanup"}}Removed action records: {{len .Removed}}
 {{range .Removed}}  {{.}}
 {{end}}{{range .Problems}}{{.}}

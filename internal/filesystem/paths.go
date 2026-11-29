@@ -81,30 +81,75 @@ func Contains(directory, candidate string) bool {
 	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
 }
 
+// containsFile reports whether the directory holds the candidate path at any
+// depth. It compares the directory with each existing ancestor of the path as
+// files, so it also recognizes a directory that the path reaches under another
+// name: another spelling on a volume that ignores letter case, or a symbolic
+// link.
+func containsFile(directoryInfo os.FileInfo, candidate string) bool {
+	for ancestor := filepath.Dir(candidate); ; ancestor = filepath.Dir(ancestor) {
+		if ancestorInfo, err := os.Stat(ancestor); err == nil && os.SameFile(directoryInfo, ancestorInfo) {
+			return true
+		}
+
+		if filepath.Dir(ancestor) == ancestor {
+			return false
+		}
+	}
+}
+
 // CheckTransfer verifies that the source can be transferred to the destination
 // and returns the source's file information. It returns ErrFileOverlap when the
-// two paths are the same or one contains the other, and ErrFileExists when the
-// destination is occupied and overwriting is not allowed.
+// two paths are the same, when one contains the other, and when both name the
+// same file, as two spellings do on a volume that ignores letter case and as
+// two hard links do. A directory contains a path that reaches it under another
+// name as well. It returns ErrFileExists when the destination is occupied by
+// another item and overwriting is not allowed.
 func CheckTransfer(source, destination string, overwrite bool) (os.FileInfo, error) {
 	sourceInfo, err := os.Lstat(source)
 	if err != nil {
 		return nil, fmt.Errorf("%q: %w: %w", source, errs.ErrFileInspect, err)
 	}
 
-	if source == destination || (sourceInfo.IsDir() && Contains(source, destination)) || Contains(destination, source) {
+	if source == destination || Contains(destination, source) || (sourceInfo.IsDir() && (Contains(source, destination) || containsFile(sourceInfo, destination))) {
 		return nil, fmt.Errorf("%q → %q: %w", source, destination, errs.ErrFileOverlap)
 	}
 
-	exists, err := Exists(destination)
-	if err != nil {
-		return nil, err
+	destinationInfo, err := os.Lstat(destination)
+	if errors.Is(err, os.ErrNotExist) {
+		return sourceInfo, nil
 	}
 
-	if exists && !overwrite {
+	if err != nil {
+		return nil, fmt.Errorf("%q: %w: %w", destination, errs.ErrFileInspect, err)
+	}
+
+	if os.SameFile(sourceInfo, destinationInfo) || (destinationInfo.IsDir() && containsFile(destinationInfo, source)) {
+		return nil, fmt.Errorf("%q → %q: %w", source, destination, errs.ErrFileOverlap)
+	}
+
+	if !overwrite {
 		return nil, fmt.Errorf("%q: %w", destination, errs.ErrFileExists)
 	}
 
 	return sourceInfo, nil
+}
+
+// ResolveMove returns the path that receives a moved source. A file moved to
+// an existing directory, or to a symbolic link that points to one, is received
+// by the item of the file's own name inside that directory. Every other move
+// is received by the destination itself: a move to a path that is free or that
+// holds a file, and a move of a directory, of a symbolic link, or of a source
+// that cannot be inspected, which CheckTransfer reports. Both paths are
+// resolved paths. ResolveMove changes no files.
+func ResolveMove(source, destination string) (string, error) {
+	if sourceInfo, err := os.Lstat(source); err == nil && !sourceInfo.IsDir() && sourceInfo.Mode()&os.ModeSymlink == 0 {
+		if destinationInfo, err := os.Stat(destination); err == nil && destinationInfo.IsDir() {
+			return Resolve(filepath.Join(destination, filepath.Base(source)), "")
+		}
+	}
+
+	return destination, nil
 }
 
 // ExpandHome replaces a leading ~ with the home directory when the ~ stands

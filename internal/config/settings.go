@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -31,35 +32,47 @@ const (
 	Database  = "saferm.sqlite"
 )
 
-// Settings holds a decoded configuration. A nil TrashPath, RetainPeriod, or
-// RequireReview means that the configuration omits that key. Settings returned
-// by Load always have a TrashPath and a RetainPeriod.
+// Settings holds a decoded configuration. A nil TrashPath, RetainPeriod,
+// ListLimit, CLINoNotify, or RequireReview means that the configuration omits
+// that key. Settings returned by Load always have a TrashPath, a RetainPeriod,
+// a ListLimit, and a CLINoNotify.
 //
 // Note: the fields are listed by their Go names. The generated TypeScript
 // bindings spell the same fields in a different letter case.
 //   - TrashPath: the directory that receives deleted items
 //   - RetainPeriod: the number of days after which cleanup may remove a resolved action
+//   - ListLimit: the most actions that a text list of the command line shows; zero shows every action
+//   - CLINoNotify: whether pending actions that the command line saves are kept from SafeRM Notify
 //   - RequireReview: the review patterns; a delete or move that affects an item they protect needs approval
 //   - Path: the location of the configuration file, whether or not the file exists
 //   - External: whether the settings came from that file instead of DefaultDocument
 //   - InvalidTrashPath: the file's trash-path value, as written, when it can't be applied and TrashPath holds the value of DefaultDocument instead; empty otherwise
 //   - InvalidRetainPeriod: the file's retain-period value, as written, when it can't be applied and RetainPeriod holds the value of DefaultDocument instead; empty otherwise
+//   - InvalidListLimit: the file's list-limit value, as written, when it can't be applied and ListLimit holds the value of DefaultDocument instead; empty otherwise
+//   - InvalidCLINoNotify: the file's cli-no-notify value, as written, when it can't be applied and CLINoNotify holds the value of DefaultDocument instead; empty otherwise
 type Settings struct {
 	TrashPath           *string  `json:"trashPath"                     toml:"trash-path"`
 	RetainPeriod        *int     `json:"retainPeriod"                  toml:"retain-period"`
+	ListLimit           *int     `json:"listLimit"                     toml:"list-limit"`
+	CLINoNotify         *bool    `json:"cliNoNotify"                   toml:"cli-no-notify"`
 	RequireReview       []string `json:"requireReview"                 toml:"require-review"`
 	Path                string   `json:"path"                          toml:"-"`
 	External            bool     `json:"external"                      toml:"-"`
 	InvalidTrashPath    string   `json:"invalidTrashPath,omitempty"    toml:"-"`
 	InvalidRetainPeriod string   `json:"invalidRetainPeriod,omitempty" toml:"-"`
+	InvalidListLimit    string   `json:"invalidListLimit,omitempty"    toml:"-"`
+	InvalidCLINoNotify  string   `json:"invalidCliNoNotify,omitempty"  toml:"-"`
 }
 
 // fileSettings holds the keys of a configuration file before Load checks that
-// their values can be applied. A nil TrashPath or RetainPeriod means that the
-// file omits that key; any other value has the type that the file gave it.
+// their values can be applied. A nil TrashPath, RetainPeriod, ListLimit, or
+// CLINoNotify means that the file omits that key; any other value has the type
+// that the file gave it.
 type fileSettings struct {
 	TrashPath     any      `toml:"trash-path"`
 	RetainPeriod  any      `toml:"retain-period"`
+	ListLimit     any      `toml:"list-limit"`
+	CLINoNotify   any      `toml:"cli-no-notify"`
 	RequireReview []string `toml:"require-review"`
 }
 
@@ -80,12 +93,14 @@ func Home() (string, error) {
 //
 // The value of DefaultDocument takes the place of a trash-path that the file
 // omits, sets blank, or sets to a value that can't be applied, and of a
-// retain-period that the file omits or sets to a value that can't be applied.
-// A trash-path can't be applied when it is not a string, when it does not
-// resolve, or when it names something other than a directory; a directory that
-// does not exist yet is created on the first delete. A retain-period can't be
-// applied when it is not a whole number of 0 or more. Load reports each value
-// that can't be applied, as written, in InvalidTrashPath or InvalidRetainPeriod.
+// retain-period, list-limit, or cli-no-notify that the file omits or sets to a
+// value that can't be applied. A trash-path can't be applied when it is not a
+// string, when it does not resolve, or when it names something other than a
+// directory; a directory that does not exist yet is created on the first
+// delete. A retain-period and a list-limit can't be applied when they are not
+// a whole number of 0 or more, and a cli-no-notify when it is not true or
+// false. Load reports each value that can't be applied, as written, in the
+// matching Invalid field. Load never writes the file.
 func Load(home string) (Settings, error) {
 	configPath := filepath.Join(home, Directory, Filename)
 	document, err := os.ReadFile(configPath)
@@ -120,7 +135,9 @@ func Load(home string) (Settings, error) {
 
 	settings.RequireReview = file.RequireReview
 	settings.TrashPath, settings.InvalidTrashPath = applicableTrashPath(file.TrashPath, home, settings.TrashPath)
-	settings.RetainPeriod, settings.InvalidRetainPeriod = applicableRetainPeriod(file.RetainPeriod, settings.RetainPeriod)
+	settings.RetainPeriod, settings.InvalidRetainPeriod = applicableCount(file.RetainPeriod, settings.RetainPeriod)
+	settings.ListLimit, settings.InvalidListLimit = applicableCount(file.ListLimit, settings.ListLimit)
+	settings.CLINoNotify, settings.InvalidCLINoNotify = applicableSwitch(file.CLINoNotify, settings.CLINoNotify)
 
 	return settings, nil
 }
@@ -189,29 +206,56 @@ func trashUsable(trashPath, home string) bool {
 	return errors.Is(err, os.ErrNotExist)
 }
 
-// applicableRetainPeriod returns the retention period that applies for a
-// file's retain-period value, together with that value as written when it
-// can't be applied. The embedded retention period applies when the value is
-// absent or can't be applied.
-func applicableRetainPeriod(fileValue any, embeddedDays *int) (applicableDays *int, invalidValue string) {
+// applicableCount returns the count that applies for a file's retain-period or
+// list-limit value, together with that value as written when it can't be
+// applied. The embedded count applies when the value is absent or is not a
+// whole number of 0 or more.
+func applicableCount(fileValue any, embeddedCount *int) (applicableCount *int, invalidValue string) {
 	if fileValue == nil {
-		return embeddedDays, ""
+		return embeddedCount, ""
 	}
 
-	fileDays, isInteger := fileValue.(int64)
-	if !isInteger || fileDays < 0 || fileDays > math.MaxInt {
-		return embeddedDays, fmt.Sprint(fileValue)
+	fileCount, isInteger := fileValue.(int64)
+	if !isInteger || fileCount < 0 || fileCount > math.MaxInt {
+		return embeddedCount, writtenValue(fileValue)
 	}
 
-	retentionDays := int(fileDays)
+	count := int(fileCount)
 
-	return &retentionDays, ""
+	return &count, ""
+}
+
+// applicableSwitch returns the choice that applies for a file's cli-no-notify
+// value, together with that value as written when it can't be applied. The
+// embedded choice applies when the value is absent or is not true or false.
+func applicableSwitch(fileValue any, embeddedChoice *bool) (applicableChoice *bool, invalidValue string) {
+	if fileValue == nil {
+		return embeddedChoice, ""
+	}
+
+	fileChoice, isBoolean := fileValue.(bool)
+	if !isBoolean {
+		return embeddedChoice, writtenValue(fileValue)
+	}
+
+	return &fileChoice, ""
+}
+
+// writtenValue returns a file's value as text for a report of a value that
+// can't be applied. A string that is empty or blank is returned between
+// quotation marks, so that the report is never empty.
+func writtenValue(fileValue any) string {
+	if text, isString := fileValue.(string); isString && strings.TrimSpace(text) == "" {
+		return strconv.Quote(text)
+	}
+
+	return fmt.Sprint(fileValue)
 }
 
 // Trash returns the absolute path of the trash directory, expanding a leading ~
 // to the home directory. It returns ErrConfigMissing when trash-path is omitted
 // and ErrConfigInvalid when it is blank.
-func (settings Settings) Trash(home string) (string, error) {
+func (settings *Settings) Trash(home string) (string, error) {
 	if settings.TrashPath == nil {
 		return "", fmt.Errorf("%q: %w", "trash-path", errs.ErrConfigMissing)
 	}
@@ -232,16 +276,29 @@ func (settings Settings) Trash(home string) (string, error) {
 
 // Retention returns the retention period in days. It returns ErrConfigMissing
 // when retain-period is omitted and ErrConfigInvalid when it is negative.
-func (settings Settings) Retention() (int, error) {
-	if settings.RetainPeriod == nil {
-		return 0, fmt.Errorf("%q: %w", "retain-period", errs.ErrConfigMissing)
+func (settings *Settings) Retention() (int, error) {
+	return requiredCount("retain-period", settings.RetainPeriod)
+}
+
+// Limit returns the most actions that a text list of the command line shows,
+// where zero stands for every action. It returns ErrConfigMissing when
+// list-limit is omitted and ErrConfigInvalid when it is negative.
+func (settings *Settings) Limit() (int, error) {
+	return requiredCount("list-limit", settings.ListLimit)
+}
+
+// requiredCount returns the count of the named setting. It returns
+// ErrConfigMissing for a nil count and ErrConfigInvalid for a negative one.
+func requiredCount(settingName string, count *int) (int, error) {
+	if count == nil {
+		return 0, fmt.Errorf("%q: %w", settingName, errs.ErrConfigMissing)
 	}
 
-	if *settings.RetainPeriod < 0 {
-		return 0, fmt.Errorf("%q: %w", "retain-period", errs.ErrConfigInvalid)
+	if *count < 0 {
+		return 0, fmt.Errorf("%q: %w", settingName, errs.ErrConfigInvalid)
 	}
 
-	return *settings.RetainPeriod, nil
+	return *count, nil
 }
 
 // Setup writes DefaultDocument to the configuration file under the home

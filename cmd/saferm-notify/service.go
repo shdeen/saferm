@@ -11,7 +11,6 @@ import (
 	"sync"
 
 	"github.com/shdeen/saferm/cmd/saferm-app/desktop"
-	"github.com/shdeen/saferm/cmd/saferm/output"
 	"github.com/shdeen/saferm/internal/appstrings"
 	"github.com/shdeen/saferm/internal/config"
 	"github.com/shdeen/saferm/internal/errs"
@@ -31,15 +30,12 @@ const reviewCategory = "saferm-review"
 const notRunningExitCode = 2
 
 // notificationNameKey selects the name that SafeRM Notify uses as its application
-// name and as the title of its native dialogs.
+// name.
 const notificationNameKey = "notification.appName"
-
-// showMessageDialog presents a native dialog. Production sets it once; serial
-// tests replace only this OS interaction and restore it before returning.
-var showMessageDialog = (*application.MessageDialog).Show //nolint:gochecknoglobals // The replaceable OS dialog boundary is immutable in production.
 
 // Service shows a notification for each pending action that is pushed to
 // SafeRM Notify, and carries out the response chosen on that notification.
+// What a response leaves for the user to see is shown by the GUI.
 type Service struct {
 	// notifications is the native notification service.
 	notifications *notifications.NotificationService
@@ -178,11 +174,17 @@ func (service *Service) receive(ctx context.Context) {
 	}
 }
 
-// respond carries out the response chosen on a review notification. Approve and
-// Deny dispose of the action through saferm.Run, asking for linked consent when
-// required. Review, or a click on the notification itself, opens the action in
-// the GUI through desktop.Review. A
-// failure is logged and shown in a native error dialog.
+// respond carries out the response chosen on a review notification. Approve
+// and Deny decide the action through decideNotification. Review, or a click on
+// the notification itself, decides nothing. Whenever the user must see
+// something, respond opens the GUI through desktop.Open and logs a failure to
+// open it:
+//   - for Review or a click, the GUI reveals the action
+//   - for a decision that needs a question, the GUI asks it
+//   - for a decision that failed, the GUI shows the diagnostic and the partial result
+//
+// A decision that completes opens nothing. SafeRM Notify shows no dialog of
+// its own.
 func (*Service) respond(result notifications.NotificationResult) { //nolint:gocritic // Wails requires a value parameter for this callback.
 	if result.Error != nil {
 		desktop.LogError(result.Error)
@@ -195,56 +197,55 @@ func (*Service) respond(result notifications.NotificationResult) { //nolint:gocr
 		return
 	}
 
+	activation := desktop.Activation{ID: actionID}
+
 	switch result.Response.ActionIdentifier {
 	case store.ApproveDecision, store.DenyDecision:
-		disposeNotification(&saferm.Request{Command: saferm.Dispose, ID: result.Response.ID, Decision: result.Response.ActionIdentifier})
+		var hasActivation bool
 
-		return
+		activation, hasActivation = decideNotification(actionID, result.Response.ActionIdentifier)
+		if !hasActivation {
+			return
+		}
 	case "review", notifications.DefaultActionIdentifier:
-		err = desktop.Review(actionID)
 	default:
 		return
 	}
 
-	reportError(err)
+	desktop.LogError(desktop.Open(&activation))
 }
 
-// disposeNotification submits a notification decision and presents any required
-// linked question. Only the Yes callback submits a fresh confirmed request.
-func disposeNotification(request *saferm.Request) {
-	result, err := saferm.Run(context.Background(), request)
-	if errors.Is(err, errs.ErrConfirmation) && result.Confirmation != nil {
-		message, renderErr := output.RenderString(result.Confirmation.Prompt, result.Confirmation)
-		if renderErr != nil {
-			reportError(renderErr)
+// decideNotification submits a notification's decision on an action through
+// saferm.Run, and returns what chooseActivation returns for its outcome.
+func decideNotification(actionID int64, decision string) (activation desktop.Activation, hasActivation bool) {
+	result, err := saferm.Run(context.Background(), &saferm.Request{Command: saferm.Dispose, ID: strconv.FormatInt(actionID, 10), Decision: decision})
 
-			return
-		}
-
-		dialog := application.Get().Dialog.Question().SetTitle(appstrings.Text(notificationNameKey)).SetMessage(message)
-		dialog.AddButton(appstrings.Text("dialog.no")).SetAsDefault().SetAsCancel()
-		dialog.AddButton(appstrings.Text("dialog.yes")).OnClick(func() {
-			confirmedRequest := *request
-			confirmedRequest.Confirmed = true
-			disposeNotification(&confirmedRequest)
-		})
-		showMessageDialog(dialog)
-
-		return
-	}
-
-	reportError(err)
+	return chooseActivation(actionID, decision, result, err)
 }
 
-// reportError logs a failed notification response and shows its diagnostic.
-// Successful responses have no dialog.
-func reportError(operationErr error) {
-	if operationErr == nil {
-		return
+// chooseActivation returns what the GUI must show after a decision on the
+// action, if anything, given the result and the error that the decision
+// returned:
+//   - nothing, for a decision that was carried out
+//   - the decision with the question that it needs, for an error that is only the wait for that question; nothing has changed then
+//   - the diagnostic with the partial result, for every other error, also one that joins another cause to the wait for a question; the failure is logged, and the GUI must not repeat the decision
+func chooseActivation(actionID int64, decision string, result saferm.Result, runErr error) (activation desktop.Activation, hasActivation bool) {
+	if runErr == nil {
+		return desktop.Activation{}, false
 	}
 
-	desktop.LogError(operationErr)
-	showMessageDialog(application.Get().Dialog.Error().SetTitle(appstrings.Text(notificationNameKey)).SetMessage(operationErr.Error()))
+	activation = desktop.Activation{ID: actionID, Result: result}
+	if errs.HasOnlyCauses(runErr, errs.ErrConfirmation) && result.Confirmation != nil {
+		activation.Decision = decision
+
+		return activation, true
+	}
+
+	desktop.LogError(runErr)
+
+	activation.Failure = runErr.Error()
+
+	return activation, true
 }
 
 // requestNotification builds the review notification for an action. The title

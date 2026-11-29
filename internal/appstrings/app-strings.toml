@@ -1,6 +1,8 @@
 [error]
 inputMissing = "required input is missing"
 inputInvalid = "input is invalid"
+commandUnknown = "no such command"
+commandUnfinished = "the requested command did not finish"
 configRead = "configuration read failed"
 configDecode = "configuration decoding failed"
 configWrite = "configuration write failed"
@@ -14,6 +16,7 @@ fileRemove = "file removal failed"
 fileExists = "destination already exists"
 fileMissing = "item does not exist"
 fileOverlap = "source and destination overlap"
+fileChanged = "not the same item, or the item has changed since the request"
 fileUnsupported = "item type cannot be transferred across filesystems"
 databaseOpen = "database open failed"
 databaseRead = "database read failed"
@@ -25,7 +28,9 @@ actionResolved = "action is not eligible for this operation"
 actionBusy = "an operation is in progress or was interrupted; inspect its recorded locations"
 actionAmbiguous = "recorded files do not establish a safe outcome; the record was preserved"
 restorePending = "is awaiting approval"
-restorePendingDetail = "Delete #%d %w. The original path remains occupied. Approve that delete, then run restore again."
+restorePendingDetail = "Delete %d %w under review rule %q. Approve or deny the pending delete action, then try again. If you deny it, the original path stays occupied."
+actionPending = "is still pending approval"
+actionPendingDetail = "Item %d %w. Use `saferm dispose` to approve or deny the pending action, then try to restore again."
 ruleMalformed = "is malformed"
 ruleMalformedDetail = "ERROR: review rule %q %w. Every delete and move needs approval until it is fixed or removed."
 blockerDenied = "was denied"
@@ -40,6 +45,7 @@ notificationSend = "notification message could not be sent"
 notificationReceive = "notification message could not be received"
 notifierSetup = "SafeRM Notify setup failed"
 applicationLaunch = "SafeRM could not be opened"
+documentationOpen = "the documentation could not be opened"
 notifierStop = "SafeRM Notify could not be stopped"
 
 [notice]
@@ -68,9 +74,29 @@ unreadable = "Warning: could not read %q. This request needs approval."
 
 [display]
 unset = "(unset)"
+unrecorded = "Unrecorded action"
 blocker = "Blocker"
 embedded = "Embedded defaults"
 date = "January 2, 2006 at 3:04 PM MST"
+shortDate = "02 Jan 2006 15:04"
+
+[list]
+omitted = "Showing most recent %d of %d (Use --limit to change.)"
+to = "->"
+ellipsis = "..."
+
+[listHeading]
+id = "ID"
+date = "Date"
+type = "Op"
+status = "Status"
+requester = "By"
+reason = "Reason"
+paths = "File"
+
+[listType]
+delete = "D"
+move = "M"
 
 [config]
 title = "SafeRM Config"
@@ -79,6 +105,8 @@ source = "Config File"
 trash = "Trash Path"
 retention = "Retain (days)"
 review = "Require Review"
+limit = "List Limit"
+notify = "CLI No Notify"
 empty = "none"
 invalidValue = "Error: the configuration file's value {{.}} can't be used. SafeRM uses the built-in value instead."
 
@@ -101,7 +129,15 @@ deny = "Deny"
 review = "Review"
 requester = "Requested by %s"
 delivery = "Notification unavailable"
+
 [dialog]
 select = "Select"
-yes = "Yes"
-no = "No"
+
+[about]
+version = "Version %s"
+
+[menu]
+edit = "Edit"
+view = "View"
+help = "Help"
+learnMore = "Learn More"

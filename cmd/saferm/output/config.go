@@ -24,8 +24,14 @@ func formatConfigurationField(fieldLabel string, configuredValue any) string {
 		displayedValue = appstrings.Text("config.empty")
 	}
 
-	labelLines := strings.Split(runewidth.Wrap(fieldLabel, configurationLabelWidth-configurationColumnGap), "\n")
-	valueLines := strings.Split(runewidth.Wrap(displayedValue, configurationWidth-configurationLabelWidth), "\n")
+	return formatField(fieldLabel, strings.Split(runewidth.Wrap(displayedValue, configurationWidth-configurationLabelWidth), "\n"), configurationLabelWidth)
+}
+
+// formatField returns a label in a column of the given width with the lines of
+// its value beside it. A label that does not fit its column with the gap after
+// it continues on further lines, as do the further lines of the value.
+func formatField(fieldLabel string, valueLines []string, labelWidth int) string {
+	labelLines := strings.Split(runewidth.Wrap(fieldLabel, labelWidth-fieldColumnGap), "\n")
 
 	var formattedField strings.Builder
 
@@ -39,7 +45,7 @@ func formatConfigurationField(fieldLabel string, configuredValue any) string {
 			valueLine = valueLines[lineIndex]
 		}
 
-		formattedField.WriteString(runewidth.FillRight(labelLine, configurationLabelWidth))
+		formattedField.WriteString(runewidth.FillRight(labelLine, labelWidth))
 		formattedField.WriteString(valueLine)
 		formattedField.WriteByte('\n')
 	}
@@ -130,10 +136,10 @@ const (
 
 // Layout of the configuration display, in terminal columns.
 //   - configurationWidth: the width of the whole display
-//   - configurationLabelWidth: the width of the label column, including the gap after a label
-//   - configurationColumnGap: the least space between a label and its value
+//   - configurationLabelWidth: the width of its label column, including the gap after a label
+//   - fieldColumnGap: the least space between a label and its value
 const (
 	configurationWidth      = 60
 	configurationLabelWidth = 18
-	configurationColumnGap  = 2
+	fieldColumnGap          = 2
 )

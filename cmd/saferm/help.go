@@ -37,7 +37,7 @@ func showCommandHelp(ctx context.Context, command *cli.Command, topic string) er
 	}
 
 	if err := cli.DefaultShowCommandHelp(ctx, command, topic); err != nil {
-		return fmt.Errorf("%q: %w", topic, err)
+		return fmt.Errorf("%q: %w: %w", topic, errs.ErrTemplateRender, err)
 	}
 
 	return nil
@@ -76,24 +76,19 @@ func configureHelp(command *cli.Command) {
 	}
 }
 
-// showHelp writes the help page for the command path that the arguments name,
-// or the root help page when there are no arguments. It returns ErrInputInvalid
-// for an unknown command name.
+// showHelp writes the help page for the command path that the topics of the
+// help command name, or the root help page when there are none. It returns
+// ErrCommandUnknown for a topic that is no command.
 func showHelp(ctx context.Context, command *cli.Command) error {
-	topics := command.Args().Slice()
-	if command.Name == commandHelp {
-		topics = command.StringArgs(argumentTopic)
-	}
-
 	selected := command.Root()
 
 	parent := selected
-	for _, topic := range topics {
+	for _, topic := range command.StringArgs(argumentTopic) {
 		parent = selected
 
 		selected = selected.Command(topic)
 		if selected == nil {
-			return fmt.Errorf("%q: %w", topic, errs.ErrInputInvalid)
+			return fmt.Errorf("%q: %w", topic, errs.ErrCommandUnknown)
 		}
 	}
 
@@ -105,7 +100,7 @@ func showHelp(ctx context.Context, command *cli.Command) error {
 	}
 
 	if err != nil {
-		return fmt.Errorf("%q: %w", selected.FullName(), err)
+		return fmt.Errorf("%q: %w: %w", selected.FullName(), errs.ErrTemplateRender, err)
 	}
 
 	return nil

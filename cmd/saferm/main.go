@@ -9,6 +9,7 @@ import (
 	"os/signal"
 
 	"github.com/shdeen/saferm/cmd/saferm/output"
+	"github.com/shdeen/saferm/internal/config"
 	"github.com/shdeen/saferm/internal/errs"
 	"github.com/shdeen/saferm/internal/saferm"
 	"github.com/urfave/cli/v3"
@@ -28,27 +29,34 @@ func main() {
 	}
 }
 
-// newCommand builds the saferm root command with its operation and help
-// commands. It also replaces cli.ShowCommandHelp with showCommandHelp.
+// newCommand builds the saferm root command with its operation, version, and
+// help commands. A command line that names no command runs runDefault, and
+// refuseVersionCommand runs before every command. It also
+// replaces cli.ShowCommandHelp with showCommandHelp.
 func newCommand() *cli.Command {
 	command := &cli.Command{
-		Name: "saferm", Action: showHelp, ExitErrHandler: deferCommandExit,
+		Name: "saferm", Action: runDefault, Before: refuseVersionCommand, ExitErrHandler: deferCommandExit,
+		Flags: []cli.Flag{&cli.BoolFlag{Name: commandVersion, Aliases: []string{"v"}, Usage: helpText("flag.version"), Local: true}},
 		Commands: []*cli.Command{
 			{Name: saferm.Delete, Action: runCommand, Arguments: commandArguments(argumentSource, argumentReason), Flags: metadataFlags()},
 			{Name: saferm.Move, Action: runCommand, Arguments: commandArguments(argumentSource, argumentDestination, argumentReason), Flags: metadataFlags()},
-			{Name: saferm.List, Action: runCommand, Flags: []cli.Flag{stringFlag(flagType), stringFlag(flagStatus)}},
+			{Name: saferm.List, Action: runCommand, Flags: []cli.Flag{
+				stringFlag(flagType), stringFlag(flagStatus),
+				&cli.IntFlag{Name: flagLimit, Usage: helpText("flag." + flagLimit), Local: true, HideDefault: true, Config: cli.IntegerConfig{Base: 10}},
+			}},
 			{Name: saferm.View, Action: runCommand, Arguments: commandArguments(argumentID)},
 			{Name: saferm.Dispose, Action: runCommand, Arguments: commandArguments(argumentID, argumentDecision)},
 			{Name: saferm.Restore, Action: runCommand, Arguments: commandArguments(argumentID)},
 			{Name: saferm.Purge, Action: runCommand, Arguments: []cli.Argument{&cli.StringArgs{Name: argumentIDs, Max: -1}}},
 			{Name: saferm.Cleanup, Action: runCommand, Flags: []cli.Flag{boolFlag(flagOrphans)}},
 			{Name: saferm.Config, Action: runCommand, Flags: []cli.Flag{boolFlag(flagDefault), boolFlag(flagSetup), boolFlag(flagReset)}},
+			{Name: commandVersion, Action: showVersion},
 			{Name: commandHelp, Action: showHelp, Arguments: []cli.Argument{&cli.StringArgs{Name: argumentTopic, Max: -1}}},
 		},
 	}
 	for _, operation := range command.Commands {
 		if operation.Name == saferm.Move || operation.Name == saferm.Restore {
-			operation.Flags = append(operation.Flags, boolFlag(flagOverwrite), &cli.BoolFlag{Name: flagForce, Aliases: []string{"f"}, Usage: helpText("flag.force"), Local: true})
+			operation.Flags = append(operation.Flags, &cli.BoolFlag{Name: flagForce, Aliases: []string{"f"}, Usage: helpText("flag.force"), Local: true})
 		}
 
 		if operation.Name != commandHelp {
@@ -93,9 +101,68 @@ func boolFlag(name string) *cli.BoolFlag {
 	return &cli.BoolFlag{Name: name, Usage: helpText("flag." + name), Local: true}
 }
 
+// refuseVersionCommand returns ErrInputInvalid, before any command runs, for a
+// command line that gives the root's version switch together with a command.
+func refuseVersionCommand(ctx context.Context, command *cli.Command) (context.Context, error) {
+	if command.Bool(commandVersion) && command.Command(command.Args().First()) != nil {
+		return ctx, fmt.Errorf("--%s %q: %w", commandVersion, command.Args().First(), errs.ErrInputInvalid)
+	}
+
+	return ctx, nil
+}
+
+// runDefault handles a command line that names no command. It returns
+// ErrCommandUnknown for a first argument that is no command, writes the
+// version for --version, and otherwise writes the root help page.
+func runDefault(ctx context.Context, command *cli.Command) error {
+	if command.Args().Present() {
+		return fmt.Errorf("%q: %w", command.Args().First(), errs.ErrCommandUnknown)
+	}
+
+	if command.Bool(commandVersion) {
+		return showVersion(ctx, command)
+	}
+
+	return showHelp(ctx, command)
+}
+
+// readLimit returns the most actions that a list writes, where zero is no
+// limit: the --limit that the command line gives, which must be 0 or more or
+// readLimit returns ErrInputInvalid; without one, the configured list-limit
+// for a text list, and no limit for a JSON list.
+func readLimit(command *cli.Command, asJSON bool) (int, error) {
+	if command.IsSet(flagLimit) {
+		limit := command.Int(flagLimit)
+		if limit < 0 {
+			return 0, fmt.Errorf("--%s %d: %w", flagLimit, limit, errs.ErrInputInvalid)
+		}
+
+		return limit, nil
+	}
+
+	if asJSON {
+		return 0, nil
+	}
+
+	home, err := config.Home()
+	if err != nil {
+		return 0, err
+	}
+
+	settings, err := config.Load(home)
+	if err != nil {
+		return 0, err
+	}
+
+	return settings.Limit()
+}
+
 // runCommand translates a parsed operation command into a saferm.Request and
-// carries it out on the command's input, output, and error streams.
+// carries it out on the command's input, output, and error streams. The
+// request comes from the command line. A list is written up to the limit that
+// readLimit returns.
 func runCommand(ctx context.Context, command *cli.Command) error {
+	asJSON := command.Bool(flagJSON)
 	request := saferm.Request{
 		Command:        command.Name,
 		Source:         command.StringArg(argumentSource),
@@ -109,23 +176,38 @@ func runCommand(ctx context.Context, command *cli.Command) error {
 		Description:    command.String(flagDescription),
 		Type:           command.String(flagType),
 		Status:         command.String(flagStatus),
-		Overwrite:      command.Bool(flagOverwrite),
 		Force:          command.Bool(flagForce),
 		Orphans:        command.Bool(flagOrphans),
 		Default:        command.Bool(flagDefault),
 		Setup:          command.Bool(flagSetup),
 		Reset:          command.Bool(flagReset),
+		CLI:            true,
 	}
-	terminal := output.Terminal{Input: command.Reader, Output: command.Root().Writer, Errors: command.Root().ErrWriter, JSON: command.Bool(flagJSON)}
+
+	terminal := output.Terminal{Input: command.Reader, Output: command.Root().Writer, Errors: command.Root().ErrWriter, JSON: asJSON}
+
+	if command.Name == saferm.List {
+		limit, err := readLimit(command, asJSON)
+		if err != nil {
+			return err
+		}
+
+		return terminal.ListActions(ctx, &request, limit)
+	}
 
 	return terminal.Execute(ctx, &request)
 }
 
 // execute runs the command line. On failure, it writes the error to the
 // command's error stream, as JSON when the operation was given --json, and
-// returns the error joined with any failure to write it.
+// returns the error joined with any failure to write it. It writes nothing
+// for ErrCommandUnfinished, whose cause the command's result already states.
 func execute(ctx context.Context, command *cli.Command, commandLineArguments []string) error {
 	if err := command.Run(ctx, commandLineArguments); err != nil {
+		if errors.Is(err, errs.ErrCommandUnfinished) {
+			return errs.ErrCommandUnfinished
+		}
+
 		terminal := output.Terminal{Errors: command.ErrWriter}
 		if operation := command.Command(command.Args().First()); operation != nil {
 			terminal.JSON = operation.Bool(flagJSON)
@@ -147,15 +229,18 @@ func commandUsageError(_ context.Context, command *cli.Command, err error, _ boo
 // reporting the error to execute and exiting to main.
 func deferCommandExit(context.Context, *cli.Command, error) {}
 
-// Names of the help command, the flags, and the positional arguments.
+// Names of the help and version commands, the flags, and the positional
+// arguments. The version command's name is also the name of the root's
+// version flag.
 const (
 	commandHelp         = "help"
+	commandVersion      = "version"
 	flagJSON            = "json"
 	flagRequester       = "requester"
 	flagDescription     = "description"
 	flagType            = "type"
 	flagStatus          = "status"
-	flagOverwrite       = "overwrite"
+	flagLimit           = "limit"
 	flagForce           = "force"
 	flagOrphans         = "orphans"
 	flagDefault         = "default"
