@@ -1,6 +1,6 @@
 # Changelog
 
-## [UNRELEASED]
+## [0.2.0] - 2026-11-28
 
 ### Added
 
@@ -81,6 +81,7 @@ First public release. SafeRM gives AI coding agents a safer alternative to `rm` 
 - Install scripts for macOS and Linux (`install.sh`) and Windows (`install.ps1`), which verify each package's checksum before they install it.
 - Native packages: a DMG for macOS 13 or later on Intel and Apple Silicon, DEB and RPM packages for Linux on AMD64 and ARM64, and a per-user installer for Windows on AMD64 and ARM64.
 
+[0.2.0]: https://github.com/shdeen/saferm/releases/tag/v0.2.0
 [0.1.0]: https://github.com/shdeen/saferm/releases/tag/v0.1.0
 
 Revised 2026-11-28
