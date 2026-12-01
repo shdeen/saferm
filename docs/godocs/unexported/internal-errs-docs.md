@@ -17,10 +17,18 @@ Package errs defines failures identifiable through errors.Is.
 
 ## Variables
 
-<a name="ErrInputMissing"></a>Errors for invalid input and for unreadable or unusable configuration.
+<a name="ErrInputMissing"></a>Errors for request input and configuration.
 
-- ErrCommandUnknown: the command line names a command that does not exist
-- ErrRuleMalformed: a review pattern is not well formed, so every delete and move needs approval
+- ErrInputMissing: a required input is absent or blank.
+- ErrInputInvalid: a supplied value or combination of values is invalid.
+- ErrCommandUnknown: the CLI does not recognize the command.
+- ErrConfigRead: the configuration file could not be read.
+- ErrConfigDecode: the configuration document could not be decoded.
+- ErrConfigWrite: the configuration file could not be written.
+- ErrConfigMissing: a required setting is absent.
+- ErrConfigInvalid: a setting has an unusable value.
+- ErrRuleMalformed: a review pattern is malformed.
+- ErrHomeRead: the current user’s home directory could not be determined.
 
 ```go
 var (
@@ -37,11 +45,17 @@ var (
 )
 ```
 
-<a name="ErrPathResolve"></a>Errors for resolving paths and for inspecting, transferring, and removing files.
+<a name="ErrPathResolve"></a>Errors for path resolution and filesystem operations.
 
-- ErrFileOverlap: the source and destination are the same path, or one contains the other
-- ErrFileUnsupported: the item is not a regular file, a directory, or a symbolic link
-- ErrFileChanged: the item at a path is no longer the unchanged item that a request was made for
+- ErrPathResolve: the path could not be resolved.
+- ErrFileInspect: the item or its information could not be read.
+- ErrFileTransfer: the item could not be transferred.
+- ErrFileRemove: the item could not be removed.
+- ErrFileExists: the destination is occupied.
+- ErrFileMissing: a required item is absent.
+- ErrFileOverlap: the source and destination overlap or identify the same item.
+- ErrFileUnsupported: the item type cannot be copied across filesystems.
+- ErrFileChanged: the item no longer matches its recorded observation.
 
 ```go
 var (
@@ -57,15 +71,21 @@ var (
 )
 ```
 
-<a name="ErrDatabaseOpen"></a>Errors for the history database and for actions that cannot take an operation.
+<a name="ErrDatabaseOpen"></a>Errors for action history and operations on recorded actions.
 
-- ErrDatabaseResult: the filesystem operation succeeded, but its result was not recorded
-- ErrActionResolved: the action's type or status does not permit the operation
-- ErrActionBusy: the action is in progress, was interrupted, or changed after it was read
-- ErrActionAmbiguous: the recorded paths do not show which outcome is safe
-- ErrActionPending: the action awaits a decision, so it cannot be restored yet
-- ErrRestorePending: the occupying delete must be decided before restoring
-- ErrBlockerDenied, ErrBlockerFailed: the blocker outcome that denies a dependent move
+- ErrDatabaseOpen: the history database could not be opened.
+- ErrDatabaseRead: an action history query or decoding operation failed.
+- ErrDatabaseWrite: a write to the history database failed.
+- ErrDatabaseClose: the database or a connection could not be closed.
+- ErrDatabaseResult: a successful filesystem operation could not be recorded.
+- ErrActionMissing: the requested action does not exist.
+- ErrActionResolved: the action’s type or status prevents the requested operation.
+- ErrActionBusy: the action is in progress or no longer matches the expected record.
+- ErrActionAmbiguous: the recorded paths do not establish a safe outcome.
+- ErrActionPending: the action cannot be restored until it has been decided.
+- ErrRestorePending: an occupying delete needs approval before restoration.
+- ErrBlockerDenied: the occupying delete for a dependent move was denied.
+- ErrBlockerFailed: the occupying delete for a dependent move failed.
 
 ```go
 var (
@@ -85,11 +105,21 @@ var (
 )
 ```
 
-<a name="ErrConfirmation"></a>Errors for confirmation, cancellation, output, notifications, and the desktop programs.
+<a name="ErrConfirmation"></a>Errors for command completion, output, and desktop services.
 
-- ErrConfirmation: the operation waits for the caller's confirmation
-- ErrCommandUnfinished: the command did not finish, and its result already says why
-- ErrBatchPartial: an operation on several items failed for at least one of them
+- ErrConfirmation: the request needs confirmation.
+- ErrCommandUnfinished: the command did not finish and its result already reports the reason.
+- ErrOutputWrite: command output could not be written.
+- ErrTemplateRender: a template could not be rendered.
+- ErrInputRead: a confirmation response could not be read.
+- ErrOperationCanceled: the operation was canceled.
+- ErrBatchPartial: at least one operation in a batch failed.
+- ErrNotificationSend: a pending action notification could not be sent.
+- ErrNotificationReceive: the notification listener could not receive or manage its endpoint.
+- ErrNotifierSetup: SafeRM Notify setup failed.
+- ErrNotifierStop: SafeRM Notify could not be stopped.
+- ErrApplicationLaunch: the desktop application could not be opened.
+- ErrDocumentationOpen: the documentation could not be opened.
 
 ```go
 var (
@@ -116,7 +146,7 @@ var (
 func HasOnlyCauses(err error, accepted ...error) bool
 ```
 
-HasOnlyCauses reports whether every cause that the error joins is one of the accepted errors. An error that joins no causes must be one of them itself, and no error has none of them.
+HasOnlyCauses reports whether all causes of a joined error match an accepted error, checking nested joins recursively. If the error contains no join, it matches the error itself against the accepted errors.
 
 <a name="Unescape"></a>
 ## func Unescape
@@ -125,6 +155,6 @@ HasOnlyCauses reports whether every cause that the error joins is one of the acc
 func Unescape(diagnostic string) string
 ```
 
-Unescape returns the diagnostic with every value that it quotes in Go syntax shown as the value itself, between quotation marks. A quoted path therefore shows each of its backslashes once. Text outside quoted values, including a quotation mark that is never closed, is returned unchanged.
+Unescape decodes valid double\-quoted Go strings in a diagnostic and keeps their surrounding quotation marks. It copies the remaining text verbatim.
 
 Generated by [gomarkdoc](<https://github.com/princjef/gomarkdoc>)

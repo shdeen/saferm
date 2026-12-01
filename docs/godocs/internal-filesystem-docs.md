@@ -26,7 +26,10 @@ Package filesystem owns path inspection and recoverable file transfers.
 
 ## Constants
 
-<a name="PrivateDirectoryMode"></a>PrivateDirectoryMode and PrivateFileMode restrict new SafeRM data to its owner.
+<a name="PrivateDirectoryMode"></a>Permissions for newly created private SafeRM data.
+
+- PrivateDirectoryMode: the owner may read, write, and enter the directory.
+- PrivateFileMode: the owner may read and write the file.
 
 ```go
 const (
@@ -42,7 +45,7 @@ const (
 func CheckTransfer(source, destination string, overwrite bool) (os.FileInfo, error)
 ```
 
-CheckTransfer verifies that the source can be transferred to the destination and returns the source's file information. It returns ErrFileOverlap when the two paths are the same, when one contains the other, and when both name the same file, as two spellings do on a volume that ignores letter case and as two hard links do. A directory contains a path that reaches it under another name as well. It returns ErrFileExists when the destination is occupied by another item and overwriting is not allowed.
+CheckTransfer returns the source item’s file information if the paths permit a transfer. It rejects overlapping paths and paths that identify the same item. An occupied destination returns ErrFileExists unless overwriting is allowed.
 
 <a name="Contains"></a>
 ## func Contains
@@ -87,7 +90,7 @@ Remove permanently deletes the item at the path, including the contents of a dir
 func Resolve(path, home string) (string, error)
 ```
 
-Resolve returns the absolute form of a path, expanding a leading \~ to the home directory and resolving the symbolic links in its parent directories. A symbolic link in the final component stays unresolved, and trailing components that do not exist are kept as given. It returns ErrInputMissing for a blank path and ErrPathResolve when an existing parent is not a directory.
+Resolve returns an absolute path after expanding a leading home\-directory abbreviation and resolving symbolic links in existing parent directories. It keeps the final component and any missing parents. Blank input returns ErrInputMissing, and a parent that cannot be resolved as a directory returns ErrPathResolve.
 
 <a name="ResolveMove"></a>
 ## func ResolveMove
@@ -96,7 +99,7 @@ Resolve returns the absolute form of a path, expanding a leading \~ to the home 
 func ResolveMove(source, destination string) (string, error)
 ```
 
-ResolveMove returns the path that receives a moved source. A file moved to an existing directory, or to a symbolic link that points to one, is received by the item of the file's own name inside that directory. Every other move is received by the destination itself: a move to a path that is free or that holds a file, and a move of a directory, of a symbolic link, or of a source that cannot be inspected, which CheckTransfer reports. Both paths are resolved paths. ResolveMove changes no files.
+ResolveMove returns the destination for a move between two resolved paths. For a source that is neither a directory nor a symbolic link and a destination that names a directory, it resolves the source name inside that directory. Otherwise it returns the supplied destination.
 
 <a name="Transfer"></a>
 ## func Transfer
@@ -105,20 +108,18 @@ ResolveMove returns the path that receives a moved source. A file moved to an ex
 func Transfer(ctx context.Context, source, destination string) error
 ```
 
-Transfer moves an item from the source to an empty destination. It returns ErrFileExists when the destination is occupied and preserves both items.
-
-Across filesystems, Transfer copies the item and removes the source only after the copy completes. A failed copy leaves the source intact and leaves the partial copy at the destination.
+Transfer moves the source item to an unoccupied destination. Across filesystems, it copies the item before removing the source. A failed copy can leave an incomplete destination.
 
 <a name="ObservedItem"></a>
 ## type ObservedItem
 
-ObservedItem describes the item at a path as it was at one moment, so that a later observation of the path can tell whether the path still holds the same unchanged item.
+ObservedItem records the identity and metadata of an item at the time of inspection. JSON and TypeScript lowercase the first letter of the listed Go field names, as in modifiedAt.
 
-- Path: the path that was observed
-- Identity: the identity that the volume gives the item, which no other item on the volume has at the same time
-- Type: the item's type bits, which are zero for a regular file
-- ModifiedAt: the item's modification time, at the volume's precision
-- Size: the length in bytes of a regular file, and zero for any other item
+- Path: the path that was inspected.
+- Identity: the filesystem identifier of the item on its volume.
+- Type: the file type bits, or zero for a regular file.
+- ModifiedAt: the modification time reported by the filesystem, expressed in UTC.
+- Size: the number of bytes in a regular file, or zero for another item type.
 
 ```go
 type ObservedItem struct {
@@ -137,7 +138,7 @@ type ObservedItem struct {
 func ObserveItem(path string) (ObservedItem, error)
 ```
 
-ObserveItem returns the description of the item at the path. It inspects the directory entry itself, so it describes a symbolic link and not the item that the link points to. It returns ErrFileInspect when the path holds nothing or cannot be inspected.
+ObserveItem inspects the item at the supplied path and returns its identity and metadata. It inspects a final symbolic link without following it and returns ErrFileInspect if inspection fails.
 
 <a name="ObservedItem.Matches"></a>
 ### func \(\*ObservedItem\) Matches
@@ -146,6 +147,6 @@ ObserveItem returns the description of the item at the path. It inspects the dir
 func (item *ObservedItem) Matches(later *ObservedItem) bool
 ```
 
-Matches reports whether the later observation describes the same unchanged item at the same path: every value of the two observations is equal.
+Matches reports whether both observations have the same path, identity, type, size, and modification time.
 
 Generated by [gomarkdoc](<https://github.com/princjef/gomarkdoc>)

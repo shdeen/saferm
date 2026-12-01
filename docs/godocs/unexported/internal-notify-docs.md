@@ -6,7 +6,7 @@
 import "github.com/shdeen/saferm/internal/notify"
 ```
 
-Package notify carries the IDs of actions that await review to the optional SafeRM Notify program, over a loopback connection. It has no desktop dependencies and never starts SafeRM Notify.
+Package notify sends pending action IDs to SafeRM Notify over a loopback connection.
 
 ## Index
 
@@ -22,11 +22,11 @@ Package notify carries the IDs of actions that await review to the optional Safe
 
 ## Constants
 
-<a name="endpointFile"></a>Parameters of the connection between Send and a Listener.
+<a name="endpointFile"></a>Connection settings for pending action notifications.
 
-- endpointFile: the file in the SafeRM directory that publishes the listener's endpoint
-- connectionTimeout: the time allowed to connect, and to read or write one message
-- maximumMessageBytes: the largest message that a Listener reads
+- endpointFile: the name of the file containing the listener’s address and token.
+- connectionTimeout: the time allowed to connect, read a message, or write a message.
+- maximumMessageBytes: the maximum number of bytes read for one message.
 
 ```go
 const (
@@ -43,12 +43,12 @@ const (
 func Send(ctx context.Context, home string, actionID int64) error
 ```
 
-Send delivers the action ID to the listener that the endpoint file under the home directory publishes. It returns nil without sending when there is no endpoint file or when nothing listens at the endpoint. It returns ErrInputInvalid for a nonpositive ID and for an endpoint that has no token or is not on the loopback address.
+Send reads the endpoint under the supplied home directory and sends the pending action ID to its listener. It returns nil if the endpoint file is missing or the connection attempt fails. After decoding the endpoint, it returns ErrInputInvalid if it cannot split the address into host and port, the host differs from 127.0.0.1, the token is empty, or the ID is nonpositive.
 
 <a name="Listener"></a>
 ## type Listener
 
-Listener receives action IDs from processes of the same user.
+Listener receives pending action IDs from local clients that supply its published token.
 
 ```go
 type Listener struct {
@@ -68,7 +68,7 @@ type Listener struct {
 func Listen(ctx context.Context, home string) (*Listener, error)
 ```
 
-Listen opens a listener on a loopback port and publishes its address, with a newly generated token, in the endpoint file under the home directory.
+Listen returns a listener for pending action IDs on a local IPv4 port. It publishes the address and a new token in the notification endpoint file under the supplied home directory.
 
 <a name="Listener.Close"></a>
 ### func \(\*Listener\) Close
@@ -86,7 +86,7 @@ Close closes the listener and removes its endpoint file.
 func (listener *Listener) Receive() (int64, error)
 ```
 
-Receive waits for the next message and returns its action ID. It returns ErrInputInvalid for a message with the wrong token or a nonpositive ID, and an error that wraps net.ErrClosed once the listener is closed.
+Receive accepts one connection and returns the action ID from its first message. It returns ErrInputInvalid for a mismatched token or nonpositive ID, and wraps ErrNotificationReceive on a connection or decoding failure.
 
 <a name="endpoint"></a>
 ## type endpoint

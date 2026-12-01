@@ -35,7 +35,28 @@ Command saferm provides recoverable deletion and reversible moves.
 
 ## Constants
 
-<a name="commandHelp"></a>Names of the help and version commands, the flags, and the positional arguments. The version command's name is also the name of the root's version flag.
+<a name="commandHelp"></a>Command, option, and argument names identify values in the parsed command line.
+
+- commandHelp: show the help page for a command
+- commandVersion: show the build version as a command or root option
+- flagJSON: write machine\-readable results and diagnostics
+- flagRequester: record who requested a delete or move
+- flagDescription: record a description of the item
+- flagType: filter history by action type
+- flagStatus: filter history by action status
+- flagLimit: limit the number of listed actions
+- flagForce: allow replacement without a confirmation prompt
+- flagOrphans: include orphaned records in cleanup
+- flagDefault: display the embedded configuration
+- flagSetup: install the configuration file
+- flagReset: request replacement of an existing configuration during setup
+- argumentSource: path of the item to delete or move
+- argumentReason: reason for the request
+- argumentDestination: target of a move
+- argumentID: ID of one recorded action
+- argumentIDs: action IDs to purge
+- argumentDecision: approval or denial of a pending action
+- argumentTopic: command path for a help page
 
 ```go
 const (
@@ -64,7 +85,7 @@ const (
 
 ## Variables
 
-<a name="helpTemplate"></a>helpTemplate holds the help copy as named templates: the usage and arguments of each command, and the usage of each flag. A flag that takes a value names that value between backquotes in its usage, which is where urfave/cli reads the name that it shows beside the flag.
+<a name="helpTemplate"></a>helpTemplate contains the parsed usage text for commands, arguments, and flags.
 
 ```go
 var helpTemplate = template.Must(template.New("appstrings").Funcs(template.FuncMap{"statuses": helpStatuses, "join": strings.Join}).ParseFS(helpTemplates, "templates/appstrings.tmpl"))
@@ -119,7 +140,7 @@ configureHelp sets the layout of the help page, the handler for usage errors, th
 func deferCommandExit(context.Context, *cli.Command, error)
 ```
 
-deferCommandExit handles a command error by doing nothing, which leaves reporting the error to execute and exiting to main.
+deferCommandExit leaves command errors for execute to report and main to handle.
 
 <a name="execute"></a>
 ## func execute
@@ -128,7 +149,7 @@ deferCommandExit handles a command error by doing nothing, which leaves reportin
 func execute(ctx context.Context, command *cli.Command, commandLineArguments []string) error
 ```
 
-execute runs the command line. On failure, it writes the error to the command's error stream, as JSON when the operation was given \-\-json, and returns the error joined with any failure to write it. It writes nothing for ErrCommandUnfinished, whose cause the command's result already states.
+execute runs the supplied command line. It returns ErrCommandUnfinished without an additional diagnostic when the result already explains the outcome. For other errors it writes a diagnostic in the selected format and returns the cause joined with any write error.
 
 <a name="helpStatuses"></a>
 ## func helpStatuses
@@ -173,7 +194,7 @@ metadataFlags declares the \-\-requester and \-\-description flags that delete a
 func newCommand() *cli.Command
 ```
 
-newCommand builds the saferm root command with its operation, version, and help commands. A command line that names no command runs runDefault, and refuseVersionCommand runs before every command. It also replaces cli.ShowCommandHelp with showCommandHelp.
+newCommand returns the SafeRM command tree with its flags and help pages. It installs showCommandHelp as the shared command help handler.
 
 <a name="readLimit"></a>
 ## func readLimit
@@ -182,7 +203,7 @@ newCommand builds the saferm root command with its operation, version, and help 
 func readLimit(command *cli.Command, asJSON bool) (int, error)
 ```
 
-readLimit returns the most actions that a list writes, where zero is no limit: the \-\-limit that the command line gives, which must be 0 or more or readLimit returns ErrInputInvalid; without one, the configured list\-limit for a text list, and no limit for a JSON list.
+readLimit returns an explicit nonnegative list limit, or ErrInputInvalid if the limit is negative. Without the flag, it loads the configured text limit or returns zero for unlimited JSON output.
 
 <a name="refuseVersionCommand"></a>
 ## func refuseVersionCommand
@@ -191,7 +212,7 @@ readLimit returns the most actions that a list writes, where zero is no limit: t
 func refuseVersionCommand(ctx context.Context, command *cli.Command) (context.Context, error)
 ```
 
-refuseVersionCommand returns ErrInputInvalid, before any command runs, for a command line that gives the root's version switch together with a command.
+refuseVersionCommand returns the supplied context and ErrInputInvalid if the root version switch accompanies a recognized subcommand.
 
 <a name="runCommand"></a>
 ## func runCommand
@@ -200,7 +221,7 @@ refuseVersionCommand returns ErrInputInvalid, before any command runs, for a com
 func runCommand(ctx context.Context, command *cli.Command) error
 ```
 
-runCommand translates a parsed operation command into a saferm.Request and carries it out on the command's input, output, and error streams. The request comes from the command line. A list is written up to the limit that readLimit returns.
+runCommand builds an operation request from the parsed command and runs it on the command’s terminal streams. For a list, it passes the selected limit to ListActions.
 
 <a name="runDefault"></a>
 ## func runDefault
@@ -209,7 +230,7 @@ runCommand translates a parsed operation command into a saferm.Request and carri
 func runDefault(ctx context.Context, command *cli.Command) error
 ```
 
-runDefault handles a command line that names no command. It returns ErrCommandUnknown for a first argument that is no command, writes the version for \-\-version, and otherwise writes the root help page.
+runDefault writes the version for the root version switch or the root help page for an empty command line. It returns ErrCommandUnknown for an unrecognized argument.
 
 <a name="showCommandHelp"></a>
 ## func showCommandHelp
@@ -227,7 +248,7 @@ showCommandHelp writes the help page for the named subcommand of the command. A 
 func showHelp(ctx context.Context, command *cli.Command) error
 ```
 
-showHelp writes the help page for the command path that the topics of the help command name, or the root help page when there are none. It returns ErrCommandUnknown for a topic that is no command.
+showHelp writes the help page for the requested command path, or the root page if no topic was given. It returns ErrCommandUnknown for an unrecognized topic.
 
 <a name="showVersion"></a>
 ## func showVersion
@@ -236,7 +257,7 @@ showHelp writes the help page for the command path that the topics of the help c
 func showVersion(_ context.Context, command *cli.Command) error
 ```
 
-showVersion writes the version of this build, as release.Version returns it, to the command's output. A build that carries no module version shows the unset marker. It reads no settings and opens no history. The version command writes JSON when it was given \-\-json, and returns ErrInputInvalid for a surplus argument.
+showVersion writes the build version or the marker for an unset version in the command’s output format. It returns ErrInputInvalid for surplus arguments.
 
 <a name="stringFlag"></a>
 ## func stringFlag

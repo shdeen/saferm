@@ -52,7 +52,7 @@ const reviewCategory = "saferm-review"
 func activate(data application.SecondInstanceData)
 ```
 
-activate handles another launch of SafeRM Notify, given that launch's command line, by quitting when the launch passed \-\-quit.
+activate quits the running notifier when the second launch requests \-\-quit.
 
 <a name="chooseActivation"></a>
 ## func chooseActivation
@@ -61,11 +61,7 @@ activate handles another launch of SafeRM Notify, given that launch's command li
 func chooseActivation(actionID int64, decision string, result saferm.Result, runErr error) (activation desktop.Activation, hasActivation bool)
 ```
 
-chooseActivation returns what the GUI must show after a decision on the action, if anything, given the result and the error that the decision returned:
-
-- nothing, for a decision that was carried out
-- the decision with the question that it needs, for an error that is only the wait for that question; nothing has changed then
-- the diagnostic with the partial result, for every other error, also one that joins another cause to the wait for a question; the failure is logged, and the GUI must not repeat the decision
+chooseActivation returns no activation when the decision succeeds. When the only error is ErrConfirmation and the result contains a question, it returns an activation with the requested decision and result. For other failures it logs the error and returns an activation containing its message and the operation result.
 
 <a name="decideNotification"></a>
 ## func decideNotification
@@ -74,7 +70,7 @@ chooseActivation returns what the GUI must show after a decision on the action, 
 func decideNotification(actionID int64, decision string) (activation desktop.Activation, hasActivation bool)
 ```
 
-decideNotification submits a notification's decision on an action through saferm.Run, and returns what chooseActivation returns for its outcome.
+decideNotification submits the decision for the action ID and returns the activation, if any, to show in the GUI.
 
 <a name="main"></a>
 ## func main
@@ -110,12 +106,12 @@ requestNotification builds the review notification for an action. The title give
 func runNotifier() (int, error)
 ```
 
-runNotifier runs SafeRM Notify until it quits and returns the exit code for the process. A launch while another SafeRM Notify is running is handed to the running one, which quits when the launch passed \-\-quit. A \-\-quit launch that finds no running SafeRM Notify returns notRunningExitCode without running.
+runNotifier forwards a second launch or runs the notification service and returns its exit status. A \-\-quit request with no running instance returns notRunningExitCode.
 
 <a name="Service"></a>
 ## type Service
 
-Service shows a notification for each pending action that is pushed to SafeRM Notify, and carries out the response chosen on that notification. What a response leaves for the user to see is shown by the GUI.
+Service receives pending action IDs and handles responses to their review notifications.
 
 ```go
 type Service struct {
@@ -144,13 +140,11 @@ ServiceShutdown closes the listener and waits for the receiving goroutine to exi
 func (service *Service) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error
 ```
 
-ServiceStartup prepares SafeRM Notify when the application starts:
+ServiceStartup initializes review notifications. It returns an error if the home directory is unavailable and logs subsequent failures.
 
-- registers the response handler and the notification category for reviews
-- requests permission to show notifications
-- opens the listener through notify.Listen and starts receiving from it
-
-It returns an error only when the home directory cannot be determined. It logs any other failure and returns nil; a failure to register the category or to open the listener also ends the preparation there.
+- Registers the response handler and the review category.
+- Requests permission to show notifications.
+- Stores the listener on the service and starts a worker if registration and listening succeed.
 
 <a name="Service.receive"></a>
 ### func \(\*Service\) receive
@@ -168,12 +162,10 @@ receive shows a review notification for each action ID that arrives on the liste
 func (*Service) respond(result notifications.NotificationResult)
 ```
 
-respond carries out the response chosen on a review notification. Approve and Deny decide the action through decideNotification. Review, or a click on the notification itself, decides nothing. Whenever the user must see something, respond opens the GUI through desktop.Open and logs a failure to open it:
+respond handles a notification click or a review decision for a positive action ID.
 
-- for Review or a click, the GUI reveals the action
-- for a decision that needs a question, the GUI asks it
-- for a decision that failed, the GUI shows the diagnostic and the partial result
-
-A decision that completes opens nothing. SafeRM Notify shows no dialog of its own.
+- Submits an Approve or Deny response through decideNotification.
+- Opens the desktop application for a review, a confirmation, or a failed decision.
+- Logs notification response and application launch errors.
 
 Generated by [gomarkdoc](<https://github.com/princjef/gomarkdoc>)

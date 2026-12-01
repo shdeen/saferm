@@ -35,11 +35,11 @@ Package config loads, decodes, installs, and updates the SafeRM configuration.
 
 ## Constants
 
-<a name="Directory"></a>Names of the per\-user SafeRM files.
+<a name="Directory"></a>Names of the files and directory used for settings and history.
 
-- Directory: the directory under the home directory that holds all SafeRM data
-- Filename: the configuration file inside Directory
-- Database: the database of action history inside Directory
+- Directory: the SafeRM directory under the user’s home directory.
+- Filename: the configuration file in the SafeRM directory.
+- Database: the action history database in the SafeRM directory.
 
 ```go
 const (
@@ -91,7 +91,7 @@ Setup writes DefaultDocument to the configuration file under the home directory,
 func applicableCount(fileValue any, embeddedCount *int) (applicableCount *int, invalidValue string)
 ```
 
-applicableCount returns the count that applies for a file's retain\-period or list\-limit value, together with that value as written when it can't be applied. The embedded count applies when the value is absent or is not a whole number of 0 or more.
+applicableCount returns the configured count if it is a nonnegative integer that fits in an int. Otherwise it returns the embedded count and a diagnostic value, which is empty for an omitted setting.
 
 <a name="applicableSwitch"></a>
 ## func applicableSwitch
@@ -100,7 +100,7 @@ applicableCount returns the count that applies for a file's retain\-period or li
 func applicableSwitch(fileValue any, embeddedChoice *bool) (applicableChoice *bool, invalidValue string)
 ```
 
-applicableSwitch returns the choice that applies for a file's cli\-no\-notify value, together with that value as written when it can't be applied. The embedded choice applies when the value is absent or is not true or false.
+applicableSwitch returns the configured boolean, or the embedded choice if the value is absent or invalid. Its second result describes an invalid value and is empty otherwise.
 
 <a name="applicableTrashPath"></a>
 ## func applicableTrashPath
@@ -109,7 +109,7 @@ applicableSwitch returns the choice that applies for a file's cli\-no\-notify va
 func applicableTrashPath(fileValue any, home string, embeddedPath *string) (applicablePath *string, invalidValue string)
 ```
 
-applicableTrashPath returns the trash path that applies for a file's trash\-path value, together with that value as written when it can't be applied. The embedded trash path applies when the value is absent, blank, or can't be applied.
+applicableTrashPath returns the configured trash path if it can be used under the supplied home directory. Otherwise it returns the embedded path and a diagnostic value, which is empty for an omitted or blank path.
 
 <a name="applySettingsChanges"></a>
 ## func applySettingsChanges
@@ -118,7 +118,7 @@ applicableTrashPath returns the trash path that applies for a file's trash\-path
 func applySettingsChanges(home string, settings, changes *Settings) error
 ```
 
-applySettingsChanges validates each non\-nil field of the changes and copies it into the settings.
+applySettingsChanges validates each supplied change and updates the corresponding field in the destination settings. Changes applied before a validation failure remain in the destination.
 
 <a name="decodeDocument"></a>
 ## func decodeDocument
@@ -127,7 +127,7 @@ applySettingsChanges validates each non\-nil field of the changes and copies it 
 func decodeDocument(document string, target any) error
 ```
 
-decodeDocument parses a TOML document into the target. It returns ErrConfigDecode when the document is malformed or a value does not fit its field.
+decodeDocument decodes the TOML document into the supplied destination. It wraps ErrConfigDecode if parsing fails or a value cannot be stored in its destination field.
 
 <a name="requiredCount"></a>
 ## func requiredCount
@@ -145,7 +145,7 @@ requiredCount returns the count of the named setting. It returns ErrConfigMissin
 func trashUsable(trashPath, home string) bool
 ```
 
-trashUsable reports whether the path can serve as the trash directory: it resolves, and it names an existing directory or a directory that does not exist yet.
+trashUsable reports whether the trash path resolves under the supplied home directory and names either a directory or a path that does not yet exist.
 
 <a name="writtenValue"></a>
 ## func writtenValue
@@ -154,26 +154,24 @@ trashUsable reports whether the path can serve as the trash directory: it resolv
 func writtenValue(fileValue any) string
 ```
 
-writtenValue returns a file's value as text for a report of a value that can't be applied. A string that is empty or blank is returned between quotation marks, so that the report is never empty.
+writtenValue formats a rejected configuration value for display. It quotes empty and whitespace\-only strings.
 
 <a name="Settings"></a>
 ## type Settings
 
-Settings holds a decoded configuration. A nil TrashPath, RetainPeriod, ListLimit, CLINoNotify, or RequireReview means that the configuration omits that key. Settings returned by Load always have a TrashPath, a RetainPeriod, a ListLimit, and a CLINoNotify.
+Settings holds the decoded SafeRM configuration. A nil configurable field represents an omitted setting. JSON and TypeScript lowercase the first letter of the listed Go names and spell the notification fields cliNoNotify and invalidCliNoNotify.
 
-Note: the fields are listed by their Go names. The generated TypeScript bindings spell the same fields in a different letter case.
-
-- TrashPath: the directory that receives deleted items
-- RetainPeriod: the number of days after which cleanup may remove a resolved action
-- ListLimit: the most actions that a text list of the command line shows; zero shows every action
-- CLINoNotify: whether pending actions that the command line saves are kept from SafeRM Notify
-- RequireReview: the review patterns; a delete or move that affects an item they protect needs approval
-- Path: the location of the configuration file, whether or not the file exists
-- External: whether the settings came from that file instead of DefaultDocument
-- InvalidTrashPath: the file's trash\-path value, as written, when it can't be applied and TrashPath holds the value of DefaultDocument instead; empty otherwise
-- InvalidRetainPeriod: the file's retain\-period value, as written, when it can't be applied and RetainPeriod holds the value of DefaultDocument instead; empty otherwise
-- InvalidListLimit: the file's list\-limit value, as written, when it can't be applied and ListLimit holds the value of DefaultDocument instead; empty otherwise
-- InvalidCLINoNotify: the file's cli\-no\-notify value, as written, when it can't be applied and CLINoNotify holds the value of DefaultDocument instead; empty otherwise
+- TrashPath: the directory for recoverably deleted items.
+- RetainPeriod: the retention period for resolved actions, in days.
+- ListLimit: the maximum number of actions in a CLI text list, or zero for all actions.
+- CLINoNotify: whether to suppress notifications for pending actions requested through the CLI.
+- RequireReview: the patterns that require approval for a delete or move.
+- Path: the configuration file path set by Load or Update, or empty when decoding a document directly.
+- External: true for settings loaded from or saved to the configuration file.
+- InvalidTrashPath: the rejected trash path as diagnostic text, or empty.
+- InvalidRetainPeriod: the rejected retention period as diagnostic text, or empty.
+- InvalidListLimit: the rejected list limit as diagnostic text, or empty.
+- InvalidCLINoNotify: the rejected notification setting as diagnostic text, or empty.
 
 ```go
 type Settings struct {
@@ -207,9 +205,7 @@ Decode parses a TOML configuration document. It returns ErrConfigDecode when the
 func Load(home string) (Settings, error)
 ```
 
-Load returns the settings decoded from the configuration file under the home directory, or from DefaultDocument when no such file exists. A dangling symbolic link in the file's place is a read error, not an absent file.
-
-The value of DefaultDocument takes the place of a trash\-path that the file omits, sets blank, or sets to a value that can't be applied, and of a retain\-period, list\-limit, or cli\-no\-notify that the file omits or sets to a value that can't be applied. A trash\-path can't be applied when it is not a string, when it does not resolve, or when it names something other than a directory; a directory that does not exist yet is created on the first delete. A retain\-period and a list\-limit can't be applied when they are not a whole number of 0 or more, and a cli\-no\-notify when it is not true or false. Load reports each value that can't be applied, as written, in the matching Invalid field. Load never writes the file.
+Load reads the configuration under the supplied home directory and returns the settings, using the embedded defaults if the file is absent. It also uses a default for an omitted or unusable scalar setting and records rejected values in the corresponding Invalid fields. A blank trash path selects the default without a diagnostic.
 
 <a name="Update"></a>
 ### func Update
@@ -218,9 +214,7 @@ The value of DefaultDocument takes the place of a trash\-path that the file omit
 func Update(ctx context.Context, home string, changes *Settings) (Settings, error)
 ```
 
-Update applies the non\-nil TrashPath, RetainPeriod, ListLimit, CLINoNotify, and RequireReview of the changes to the loaded settings, writes the result to the configuration file, and returns it. A setting that the changes leave nil keeps its loaded value, so a ListLimit of zero and a CLINoNotify of false are changes, and a nil one is none. An empty RequireReview that is not nil clears the review rules. When the changes contain none of the five, Update returns the loaded settings without writing. The written file holds the value in effect for every setting, so a value that Load could not apply is replaced there by the value that took its place.
-
-Update returns ErrConfigInvalid for a trash path that is not an existing directory, for a negative retention period, and for a negative list limit.
+Update returns the settings under the supplied home directory after applying the requested changes. If any configurable field is non\-nil, it writes all resulting settings to disk, including defaults used for rejected values. An empty review pattern list clears the rules.
 
 <a name="Settings.Limit"></a>
 ### func \(\*Settings\) Limit
@@ -229,7 +223,7 @@ Update returns ErrConfigInvalid for a trash path that is not an existing directo
 func (settings *Settings) Limit() (int, error)
 ```
 
-Limit returns the most actions that a text list of the command line shows, where zero stands for every action. It returns ErrConfigMissing when list\-limit is omitted and ErrConfigInvalid when it is negative.
+Limit returns the maximum number of actions in a CLI text list, or zero for all actions. It returns ErrConfigMissing for an omitted limit and ErrConfigInvalid for a negative one.
 
 <a name="Settings.Retention"></a>
 ### func \(\*Settings\) Retention
@@ -252,14 +246,19 @@ Trash returns the absolute path of the trash directory, expanding a leading \~ t
 <a name="fileSettings"></a>
 ## type fileSettings
 
-fileSettings holds the keys of a configuration file before Load checks that their values can be applied. A nil TrashPath, RetainPeriod, ListLimit, or CLINoNotify means that the file omits that key; any other value has the type that the file gave it.
+fileSettings holds the values decoded from a configuration file before validation.
 
 ```go
 type fileSettings struct {
-    TrashPath     any      `toml:"trash-path"`
-    RetainPeriod  any      `toml:"retain-period"`
-    ListLimit     any      `toml:"list-limit"`
-    CLINoNotify   any      `toml:"cli-no-notify"`
+    // TrashPath holds the value of trash-path.
+    TrashPath any `toml:"trash-path"`
+    // RetainPeriod holds the value of retain-period.
+    RetainPeriod any `toml:"retain-period"`
+    // ListLimit holds the value of list-limit.
+    ListLimit any `toml:"list-limit"`
+    // CLINoNotify holds the value of cli-no-notify.
+    CLINoNotify any `toml:"cli-no-notify"`
+    // RequireReview holds the configured review patterns.
     RequireReview []string `toml:"require-review"`
 }
 ```

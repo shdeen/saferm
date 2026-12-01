@@ -32,7 +32,7 @@ Pattern text:
 - In a path pattern, \*\* as a whole name stands for zero or more directories: /a/\*\* matches /a and everything inside it. Anywhere else, \*\* acts like \*.
 - / separates directories on every system. On macOS and Linux, \\ makes the next character literal, so \\\* matches a \*. On Windows, \\ separates directories. A set that lists one character, such as \[\*\], matches exactly that character on every system. Every other character matches itself.
 
-A character means the same thing wherever it stands in a pattern. Every name that holds a \*, ?, \[, \{, or \\ is compared by the matching library exactly as written.
+Pattern syntax applies in directory names as well as in the final name. A directory name that contains a pattern character is matched as a pattern, even when an escape makes that character literal.
 
 A pattern that ends in / matches directories only. A symbolic link that points to a directory counts as one, and so does a link whose target cannot be inspected. A pattern that matches a directory protects everything inside it: an item is protected when a pattern matches the item itself or a directory above it.
 
@@ -100,7 +100,7 @@ const standInName = "directory"
 func Malformed(pattern string) bool
 ```
 
-Malformed reports whether the pattern is malformed, as the package's pattern rules define it. An empty pattern is not malformed.
+Malformed reports whether the pattern is invalid after converting path separators and removing a trailing slash. An empty pattern is valid.
 
 <a name="Match"></a>
 ## func Match
@@ -109,20 +109,7 @@ Malformed reports whether the pattern is malformed, as the package's pattern rul
 func Match(patterns []string, source string, isDirectory bool, home string) (pattern string, unreadableDirectories []string)
 ```
 
-Match returns the pattern that makes a delete or move of the source need approval, or an empty pattern when the request needs none. The patterns follow the package's pattern rules.
-
-- source: the absolute path of the request's source, with the symbolic links of its parent directories resolved
-- isDirectory: whether the source is a directory itself, not a link to one
-- home: the home directory, whose symbolic links Match resolves
-
-Match reports one pattern, chosen by list order:
-
-- the first pattern in the list that protects the source;
-- when none protects the source and the source is a directory, the first pattern in the list that protects an item inside it.
-
-Match reads inside the source only when no pattern protects the source, and only directories that some pattern could protect an item inside. A name pattern always could. A path pattern could only when its fixed part is that directory, is inside it, or is above it. Match does not follow the symbolic links inside the source: it judges each link as an item under its own name and path.
-
-When no item that Match can see is protected and it could not read a directory, it returns the first pattern in the list that could protect an item inside an unreadable directory, together with every unreadable directory. In every other case, unreadableDirectories is nil. With no patterns, Match reads nothing.
+Match returns the first configured pattern that protects the resolved source path or an ancestor. If none does and the source is a directory, it searches descendants for the earliest matching pattern without following symbolic links. If inspection finds no match, it returns the first rule that could apply inside an unreadable directory together with the paths it could not inspect, or an empty pattern if no such rule exists.
 
 <a name="Validate"></a>
 ## func Validate
@@ -131,7 +118,7 @@ When no item that Match can see is protected and it could not read a directory, 
 func Validate(patterns []string) error
 ```
 
-Validate returns ErrRuleMalformed, with a message that names the pattern, for the first malformed pattern in the list. It returns nil when the list holds none.
+Validate returns nil if all supplied patterns are well formed. Otherwise it returns an error wrapping ErrRuleMalformed that names the first invalid pattern.
 
 <a name="refoldName"></a>
 ## func refoldName
@@ -140,7 +127,7 @@ Validate returns ErrRuleMalformed, with a message that names the pattern, for th
 func refoldName(itemName string) string
 ```
 
-refoldName returns the name with each character replaced by the next character that Unicode counts as the same letter in another case, such as the capital ẞ for the small ß. A character with no such partner stays as it is.
+refoldName returns the name with each character replaced by the next character in its Unicode case\-folding cycle.
 
 <a name="resolveLinks"></a>
 ## func resolveLinks
@@ -158,7 +145,7 @@ resolveLinks returns the path with its symbolic links resolved, or the path as g
 func respellName(itemName string) string
 ```
 
-respellName returns the name with each letter in its other letter case, when changing the case back gives the same letter. Every other character stays as it is. That includes a letter such as the dotless ı, whose capital is the capital of another letter: a directory that ignores letter case can still tell those two letters apart.
+respellName swaps the case of each letter whose case conversion can be reversed. It returns the resulting name with all other characters unchanged.
 
 <a name="splitPath"></a>
 ## func splitPath
@@ -172,22 +159,19 @@ splitPath splits a path into its Windows drive or share, which is empty on other
 <a name="location"></a>
 ## type location
 
-location is one place where a path pattern applies: a directory, and the remaining pattern text, which is compared with the path below that directory.
+location identifies a directory and the part of a review pattern to match below it.
+
+- volume: the Windows drive or share, or empty on other systems.
+- directory: the directory names in order from the volume root.
+- remainingPattern: the pattern for the path below the directory, or empty for the directory itself.
+- fixedPart: the literal path components shared by possible matches, including the final name of a fully literal pattern.
 
 ```go
 type location struct {
-    // volume is the Windows drive or share that holds the directory, or empty.
-    volume string
-    // directory holds the plain names of the directory, from the root of the
-    // volume down.
-    directory []string
-    // remainingPattern is the pattern text for the path below the directory.
-    // Empty text matches the directory itself.
+    volume           string
+    directory        []string
     remainingPattern string
-    // fixedPart holds the plain names of the path that the pattern cannot match
-    // outside of: the directory, followed by the final name when the pattern
-    // spells out one item.
-    fixedPart []string
+    fixedPart        []string
 }
 ```
 
@@ -198,11 +182,7 @@ type location struct {
 func locatePattern(startDirectory, patternText string) []location
 ```
 
-locatePattern returns the places where a path pattern applies, given the directory that the pattern is measured from and the pattern text that follows that directory.
-
-The leading names are the names before the first name that holds a pattern character. They are plain names, and the symbolic links among them are resolved. The text from that first name to the end is kept exactly as written, so every pattern character reaches the matching library.
-
-A pattern in which no name holds a pattern character spells out one item. Its leading names are all the names but the last. When the item is a symbolic link, the pattern also applies to the item that the link points to.
+locatePattern returns the locations where a path pattern applies relative to its starting directory. It resolves symbolic links in the literal directory prefix. For a fully literal pattern that names a symbolic link, it also includes the resolved target when available.
 
 <a name="newLocation"></a>
 ### func newLocation
@@ -211,7 +191,7 @@ A pattern in which no name holds a pattern character spells out one item. Its le
 func newLocation(directory, remainingPattern string) location
 ```
 
-newLocation returns the location of a directory given as a path.
+newLocation returns a location for the supplied directory and remaining pattern text.
 
 <a name="parsePatternText"></a>
 ### func parsePatternText
@@ -225,25 +205,22 @@ parsePatternText decides the kind of a pattern from its text, which has no trail
 <a name="requestMatcher"></a>
 ## type requestMatcher
 
-requestMatcher tests the items of one request against the review rules.
+requestMatcher tracks which rule first protects an item affected by a request.
+
+- rules: the prepared patterns in configuration order.
+- volume: the source’s Windows drive or share, or empty on other systems.
+- ignoresCase: the recorded case sensitivity of each directory checked.
+- source: the request’s source path.
+- protectingRule: the index of the earliest matching rule, or the number of rules if none matched.
+- unreadableDirectories: the paths that could not be inspected during the source walk.
 
 ```go
 type requestMatcher struct {
-    // rules are the prepared patterns, in list order.
-    rules []rule
-    // volume is the Windows drive or share that holds every tested item, or
-    // empty.
-    volume string
-    // ignoresCase records, for each directory checked so far, whether the
-    // directory treats two letter cases of one name as the same item.
-    ignoresCase map[string]bool
-    // source is the path of the request's source.
-    source string
-    // protectingRule is the index of the first rule found to protect an item of
-    // the request, or the number of rules when none has been found.
-    protectingRule int
-    // unreadableDirectories lists the directories inside the source that could
-    // not be read.
+    rules                 []rule
+    volume                string
+    ignoresCase           map[string]bool
+    source                string
+    protectingRule        int
     unreadableDirectories []string
 }
 ```
@@ -255,7 +232,7 @@ type requestMatcher struct {
 func (matcher *requestMatcher) appliesInside(testedRule *rule, directoryNames []string) bool
 ```
 
-appliesInside reports whether the rule could protect an item inside the directory with the names. A name pattern always could. A path pattern could only when its fixed part is that directory, is inside it, or is above it.
+appliesInside reports whether the rule could match a descendant of the supplied directory. A path pattern must share the volume and the common leading directory names with its literal prefix.
 
 <a name="requestMatcher.findRule"></a>
 ### func \(\*requestMatcher\) findRule
@@ -273,9 +250,7 @@ findRule returns the index of the first rule before the limit that matches the i
 func (matcher *requestMatcher) ignoresLetterCase(parentNames []string, itemName string) bool
 ```
 
-ignoresLetterCase reports whether the directory with the parent names treats the item name and the same name in another letter case as one item. It asks the filesystem about each directory until one name settles the answer.
-
-The spelling from respellName settles it either way. The name in capitals, the name in small letters, and the spelling from refoldName can only show that the directory ignores letter case, since a letter such as the dotless ı has a capital that belongs to another letter. Letter case matters when the name has no letters or names no existing item.
+ignoresLetterCase reports whether alternate spellings of the item identify the same file in its parent directory. It remembers conclusive results in the matcher’s directory map and returns false when the check is inconclusive.
 
 <a name="requestMatcher.isSameName"></a>
 ### func \(\*requestMatcher\) isSameName
@@ -284,7 +259,7 @@ The spelling from respellName settles it either way. The name in capitals, the n
 func (matcher *requestMatcher) isSameName(parentNames []string, itemName, patternName string) bool
 ```
 
-isSameName reports whether an item's name and a plain name from a pattern are the same name in the directory with the parent names.
+isSameName reports whether the item name and the literal pattern name match under the case sensitivity of their parent directory.
 
 <a name="requestMatcher.itemPath"></a>
 ### func \(\*requestMatcher\) itemPath
@@ -302,7 +277,7 @@ itemPath returns the path of the item with the names on the matcher's volume.
 func (matcher *requestMatcher) matchText(patternText, pathText string, parentNames []string, itemName string) bool
 ```
 
-matchText reports whether the pattern text matches the whole of the path text. When the directory with the parent names ignores letter case for the item name, both texts are compared in small letters. An empty item name means that letter case matters.
+matchText reports whether the complete path text matches the pattern, using the item’s parent directory to determine case sensitivity. It also reports a match when the pattern cannot be evaluated.
 
 <a name="requestMatcher.matchesLocation"></a>
 ### func \(\*requestMatcher\) matchesLocation
@@ -311,7 +286,7 @@ matchText reports whether the pattern text matches the whole of the path text. W
 func (matcher *requestMatcher) matchesLocation(ruleLocation *location, pathNames []string) bool
 ```
 
-matchesLocation reports whether the item with the names lies at or under the location's directory and the path below that directory matches the rest of the pattern. The directory's names are compared one at a time. The directory itself matches only a remaining pattern that can stand for no name at all, as \*\* can.
+matchesLocation reports whether the path lies in the pattern’s directory and its relative path matches the remaining pattern. It compares each directory name using the case sensitivity of its parent.
 
 <a name="requestMatcher.matchesRule"></a>
 ### func \(\*requestMatcher\) matchesRule
@@ -320,7 +295,7 @@ matchesLocation reports whether the item with the names lies at or under the loc
 func (matcher *requestMatcher) matchesRule(testedRule *rule, pathNames []string) bool
 ```
 
-matchesRule reports whether the rule matches the item with the names. A malformed rule matches every item. A rule that ends in a slash matches only a directory or a symbolic link that points to one. It also matches a link whose target cannot be inspected, because that target may be a directory. A target that does not exist is no directory.
+matchesRule reports whether the rule matches the supplied path components. A malformed rule always matches. A matching directory\-only rule also requires a directory or an inspection failure other than a missing path or a non\-directory parent.
 
 <a name="requestMatcher.readsDirectory"></a>
 ### func \(\*requestMatcher\) readsDirectory
@@ -329,7 +304,7 @@ matchesRule reports whether the rule matches the item with the names. A malforme
 func (matcher *requestMatcher) readsDirectory(directoryNames []string) bool
 ```
 
-readsDirectory reports whether a rule listed before the first protecting rule could protect an item inside the directory with the names.
+readsDirectory reports whether an earlier rule could match a descendant of the supplied directory.
 
 <a name="requestMatcher.visitItem"></a>
 ### func \(\*requestMatcher\) visitItem
@@ -338,28 +313,26 @@ readsDirectory reports whether a rule listed before the first protecting rule co
 func (matcher *requestMatcher) visitItem(itemPath string, directoryEntry fs.DirEntry, err error) error
 ```
 
-visitItem tests one item inside the source directory against the rules that could still change the result: the ones listed before the first rule found to protect an item. It does not enter a directory that none of those rules could apply inside, and it records a directory that cannot be read. The walk ends once the first rule of the list protects an item.
+visitItem records an inspection failure or updates the matcher’s earliest rule for an item below the source. It requests that the walk skip directories with no possible earlier match and stop once the first configured rule matches.
 
 <a name="rule"></a>
 ## type rule
 
-rule is one review pattern, prepared for matching.
+rule is a configured review pattern prepared for matching.
+
+- pattern: the original pattern text to record with a pending action.
+- malformed: whether the pattern is invalid and protects every item.
+- directoriesOnly: whether the pattern applies only to directories.
+- nameText: the text matched against an item’s own name for a name pattern.
+- locations: the locations where a path pattern applies.
 
 ```go
 type rule struct {
-    // pattern is the pattern as configured, which a pending action records.
-    pattern string
-    // malformed reports whether the pattern is malformed. A malformed rule
-    // matches every item, and its other fields are unset.
-    malformed bool
-    // directoriesOnly reports whether the pattern ends in a slash.
+    pattern         string
+    malformed       bool
     directoriesOnly bool
-    // nameText is the text of a name pattern, which is compared with an item's
-    // own name. It is empty for a path pattern.
-    nameText string
-    // locations are the places where a path pattern applies. A name pattern has
-    // none.
-    locations []location
+    nameText        string
+    locations       []location
 }
 ```
 

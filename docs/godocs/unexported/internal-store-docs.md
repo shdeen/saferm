@@ -41,7 +41,12 @@ Package store owns the SQLite action history and atomic record transitions.
 
 ## Constants
 
-<a name="DeleteType"></a>Action types and decisions are stable values in action history.
+<a name="DeleteType"></a>Action types and decisions identify the request and the response recorded in history.
+
+- DeleteType: a recoverable delete.
+- MoveType: a move from the source to the destination.
+- ApproveDecision: approval of a pending action.
+- DenyDecision: denial of a pending action.
 
 ```go
 const (
@@ -52,14 +57,14 @@ const (
 )
 ```
 
-<a name="Completed"></a>Recorded action statuses are stable database and API values.
+<a name="Completed"></a>Recorded statuses describe the current outcome of an action.
 
-- Completed: the delete or move was carried out
-- Pending: the action awaits an approve or deny decision, and nothing was transferred
-- Denied: the pending action was denied
-- Restored: the item was returned to its source path
-- Purged: the deleted item was permanently removed from the trash directory
-- Failed: the most recent operation on the action failed
+- Completed: the requested delete or move succeeded.
+- Pending: the action awaits review or completion of its occupying delete.
+- Denied: the pending action was denied.
+- Restored: the item was returned to its source path.
+- Purged: the deleted item was permanently removed from trash.
+- Failed: the most recent operation failed.
 
 ```go
 const (
@@ -109,7 +114,7 @@ var schema string
 func changedAction(result sql.Result, actionID int64) error
 ```
 
-changedAction returns ErrActionBusy unless the statement changed exactly one stored action.
+changedAction checks how many records the statement changed. It returns ErrActionBusy for a count other than one and ErrDatabaseWrite if the count is unavailable.
 
 <a name="checkSource"></a>
 ## func checkSource
@@ -118,7 +123,7 @@ changedAction returns ErrActionBusy unless the statement changed exactly one sto
 func checkSource(action *Action) error
 ```
 
-checkSource returns ErrFileChanged when the item at the action's source no longer matches the observation that the action was saved with. An action that holds no observation passes: its request stands as it was recorded.
+checkSource returns nil if no source observation was saved or if the current item matches it. It returns the inspection error if the item cannot be inspected, or an error wrapping ErrFileChanged if it differs.
 
 <a name="claimExclusively"></a>
 ## func claimExclusively
@@ -127,7 +132,7 @@ checkSource returns ErrFileChanged when the item at the action's source no longe
 func claimExclusively(ctx context.Context, connection *sql.Conn, action *Action, operation, decision string) (time.Time, error)
 ```
 
-claimExclusively marks the stored action as in progress inside an exclusive transaction on the connection, once the action's source passes checkSource, and returns the time of the mark. It rolls the transaction back on any error, also for a canceled request, so that the connection never keeps an open transaction.
+claimExclusively marks the stored action as in progress on the supplied connection, checks its source, and returns the claim time after committing. If the claim, check, or commit fails, it attempts to roll back even if the context was canceled.
 
 <a name="closeRows"></a>
 ## func closeRows
@@ -136,7 +141,7 @@ claimExclusively marks the stored action as in progress inside an exclusive tran
 func closeRows(actionRows *sql.Rows, databasePath string, resultErr *error)
 ```
 
-closeRows closes the query result and joins a failure to close it into the error that resultErr points to.
+closeRows closes the action query and appends any close failure to the caller’s result error.
 
 <a name="formatTime"></a>
 ## func formatTime
@@ -154,7 +159,7 @@ formatTime formats a timestamp in UTC, in the form that the database stores.
 func insertAction(ctx context.Context, transaction *sql.Tx, action *Action) error
 ```
 
-insertAction inserts an action and its operation\-specific details within the caller's transaction. Its action must be a private copy until commit succeeds.
+insertAction inserts the supplied action and its delete or move details in the caller’s transaction. It sets the supplied action’s creation and update times, then assigns its ID after the history record is inserted.
 
 <a name="rollback"></a>
 ## func rollback
@@ -163,30 +168,33 @@ insertAction inserts an action and its operation\-specific details within the ca
 func rollback(transaction *sql.Tx, databasePath string, resultErr *error)
 ```
 
-rollback rolls back the transaction unless it has already ended, and joins a rollback failure into the error that resultErr points to.
+rollback rolls back an open transaction and appends any rollback failure to the caller’s result error.
 
 <a name="Action"></a>
 ## type Action
 
-Action is the history record of one delete or move.
+Action records one delete or move in SafeRM history. JSON and TypeScript lowercase the first letter of the listed Go names and use id for ID.
 
-Note: the fields are listed by their Go names. The generated TypeScript bindings spell the same fields in a different letter case.
-
-- Type: DeleteType or MoveType
-- Status: one of the recorded action statuses
-- Source: the resolved path that the item was deleted or moved from
-- Destination: the resolved path that a move transfers the item to
-- TrashID: the name of a deleted item inside the trash directory
-- TrashPath: the trash directory that was configured when the delete was requested
-- UpdatedAt: when the record last changed; Claim, Finish, and Delete reject an Action whose UpdatedAt is out of date
-- ResolvedAt: when the most recent operation on the action finished
-- ReviewRule: the review pattern that made the action need approval
-- BlockerID: the occupying delete a move waits for while that delete is pending; zero means none, and the reference never changes
-- Decision: ApproveDecision or DenyDecision, once the action is decided
-- Failure: the diagnostics of every failed operation on the action, one per line
-- Operation: the operation that was most recently started on the action
-- InProgress: whether an operation has claimed the action and not finished, because it is running or was interrupted
-- ObservedSource: the source as it was observed when the action was requested, so that approval can require the same unchanged item; nil for an action that was saved without one. It is not part of the action's JSON
+- ID: the action’s database identifier, or zero before insertion.
+- Type: the requested action type, delete or move.
+- Status: the recorded action status.
+- Source: the resolved source path.
+- Destination: the resolved destination path for a move.
+- TrashID: the name assigned to a deleted item in the trash directory.
+- TrashPath: the trash directory configured when the delete was requested.
+- Reason: the reason supplied for the request.
+- Requester: the optional name of the requester.
+- Description: the optional description supplied with the request.
+- CreatedAt: the time the action was inserted.
+- UpdatedAt: the time the record last changed.
+- ResolvedAt: the time the most recent operation finished, or zero if none has finished.
+- ReviewRule: the pattern that required approval.
+- BlockerID: the ID of the move’s occupying delete, or zero if there is none.
+- Decision: the recorded approval or denial, if any.
+- Failure: the accumulated diagnostics for the action.
+- Operation: the operation most recently started on the action.
+- InProgress: whether a claimed operation has yet to finish.
+- ObservedSource: the optional source observation stored in history and omitted from JSON and TypeScript.
 
 ```go
 type Action struct {
@@ -230,7 +238,7 @@ readActions drains and closes a query before returning its action records.
 func scanAction(scanner sqlScanner) (Action, error)
 ```
 
-scanAction reads one action from a result of the selectActions query and parses its timestamps.
+scanAction returns the action decoded from the current database record, including its timestamps and any stored source observation.
 
 <a name="Action.Resolve"></a>
 ### func \(\*Action\) Resolve
@@ -239,7 +247,7 @@ scanAction reads one action from a result of the selectActions query and parses 
 func (action *Action) Resolve(status int, diagnostic error)
 ```
 
-Resolve sets the in\-memory outcome of an operation, clears its busy mark, and appends a non\-nil diagnostic with the operation and resolution time. It does not save the action; callers persist it through History.
+Resolve sets the action’s status and resolution and update times, clears the in\-progress flag, and appends any diagnostic to the action’s failure history.
 
 <a name="History"></a>
 ## type History
@@ -262,7 +270,7 @@ type History struct {
 func Open(ctx context.Context, path string) (*History, error)
 ```
 
-Open opens the history database at the path, creating the file, its directory, and the history tables when they are absent. It upgrades existing tables transactionally, serializing concurrent openers before inspection.
+Open returns the action history at the supplied database path. It creates missing directories and tables and upgrades older tables in a transaction.
 
 <a name="History.Claim"></a>
 ### func \(\*History\) Claim
@@ -271,7 +279,7 @@ Open opens the history database at the path, creating the file, its directory, a
 func (history *History) Claim(ctx context.Context, action *Action, operation, decision string) error
 ```
 
-Claim marks the stored action as in progress with the supplied operation and decision, and updates the supplied action to match. It returns ErrActionBusy when the stored action is already in progress or has changed since the supplied action was read.
+Claim marks the stored action as in progress with the supplied operation and decision. On success it updates the supplied action to match. If the record is absent, already claimed, or has changed since it was read, Claim returns an error wrapping ErrActionBusy.
 
 <a name="History.ClaimUnchanged"></a>
 ### func \(\*History\) ClaimUnchanged
@@ -280,7 +288,7 @@ Claim marks the stored action as in progress with the supplied operation and dec
 func (history *History) ClaimUnchanged(ctx context.Context, action *Action, operation, decision string) error
 ```
 
-ClaimUnchanged claims the action as Claim does, for an operation that applies only to the unchanged item of the action's request. It first takes the database to itself, which waits for every other reader and writer, then marks the action, checks the source as checkSource describes, and saves the mark. Nothing can therefore delay the claim after the source is checked. On any error, the stored action and the supplied action stay as they were.
+ClaimUnchanged records the operation and decision in an exclusive transaction that checks the action against its recorded source observation. On success it updates the supplied action with its claim, decision, operation, and timestamp.
 
 <a name="History.Close"></a>
 ### func \(\*History\) Close
@@ -307,7 +315,7 @@ Create inserts the action together with its deleted or moved record, in one tran
 func (history *History) CreatePair(ctx context.Context, moved, deleted *Action) (resultErr error)
 ```
 
-CreatePair saves a pending move and its occupying delete in one transaction, giving the move the lower ID and recording the delete as its blocker. It updates the supplied actions only after commit; failures expose no new IDs.
+CreatePair saves a move and its occupying delete in one transaction. After commit, it updates both supplied actions with IDs and timestamps and sets the move’s blocker ID to the delete’s higher ID.
 
 <a name="History.Delete"></a>
 ### func \(\*History\) Delete
@@ -316,7 +324,7 @@ CreatePair saves a pending move and its occupying delete in one transaction, giv
 func (history *History) Delete(ctx context.Context, action *Action) (resultErr error)
 ```
 
-Delete removes the stored action and its deleted or moved record. It returns ErrActionBusy when the stored action is in progress or has changed since the supplied action was read.
+Delete removes the stored action and its delete or move details in one transaction. It returns an error wrapping ErrActionBusy if the record is absent, in progress, or has changed since it was read.
 
 <a name="History.Finish"></a>
 ### func \(\*History\) Finish
@@ -325,7 +333,7 @@ Delete removes the stored action and its deleted or moved record. It returns Err
 func (history *History) Finish(ctx context.Context, action *Action, status int, failure error) error
 ```
 
-Finish records the final status of an operation on the action, clears the in\-progress mark, and updates the supplied action to match. It appends a non\-nil failure to the action's diagnostics. An action that was never stored is created with that outcome instead. Finish returns ErrActionBusy when the stored action is not in progress or has changed since it was claimed.
+Finish records the supplied status and diagnostic, clears the claim, and updates the supplied action. A previously stored action must still hold the same claim. For a new action, Finish sets its outcome before attempting to insert it.
 
 <a name="History.Get"></a>
 ### func \(\*History\) Get
@@ -334,7 +342,7 @@ Finish records the final status of an operation on the action, clears the in\-pr
 func (history *History) Get(ctx context.Context, id int64) (Action, error)
 ```
 
-Get returns the action that has the ID, or ErrActionMissing.
+Get returns the action with the supplied ID. It returns an error wrapping ErrActionMissing if the ID does not exist.
 
 <a name="History.List"></a>
 ### func \(\*History\) List
@@ -352,7 +360,7 @@ List returns the actions in creation order. A nonempty type and a nonzero status
 func (history *History) PendingDependents(ctx context.Context, blockerID int64) ([]Action, error)
 ```
 
-PendingDependents returns pending actions that name blockerID, in creation order. The query is drained and closed before returning so callers can claim and finish the returned actions on the history's one connection.
+PendingDependents returns the pending actions that reference the supplied blocker ID, in creation order.
 
 <a name="History.upgrade"></a>
 ### func \(\*History\) upgrade
@@ -361,15 +369,16 @@ PendingDependents returns pending actions that name blockerID, in creation order
 func (history *History) upgrade(ctx context.Context) (resultErr error)
 ```
 
-upgrade creates or extends the actual schema while an immediate transaction holds SQLite's write reservation. Existing records and the ID sequence stay in their original tables.
+upgrade creates the history tables and adds any missing blocker and source observation columns in one transaction.
 
 <a name="sqlScanner"></a>
 ## type sqlScanner
 
-sqlScanner is the Scan method that \*sql.Row and \*sql.Rows share.
+sqlScanner reads the column values of one action record.
 
 ```go
 type sqlScanner interface {
+    // Scan copies each column value into its corresponding destination.
     Scan(destinations ...any) error
 }
 ```

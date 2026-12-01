@@ -15,7 +15,7 @@ Package frontend embeds the built desktop interface.
 
 ## Variables
 
-<a name="Assets"></a>Assets contains the built frontend files of the dist directory.
+<a name="Assets"></a>Assets exposes the embedded dist directory and its contents.
 
 ```go
 var Assets embed.FS

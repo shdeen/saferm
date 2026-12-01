@@ -92,7 +92,7 @@ const (
 )
 ```
 
-<a name="ellipsisKey"></a>ellipsisKey is the catalog key of the mark that stands where a text list leaves part of a value out.
+<a name="ellipsisKey"></a>ellipsisKey identifies the mark used for omitted text in the action list.
 
 ```go
 const ellipsisKey = "list.ellipsis"
@@ -122,7 +122,7 @@ RenderString executes a template document with the data and returns the output.
 func alignColumns(text string) string
 ```
 
-alignColumns returns the lines of the text with their cells set in columns. A tab ends every cell of a line but the last. Each column is as wide, in terminal columns, as its widest cell, with the column gap after it, so a wide character counts as two. The last cell of a line is left as it is.
+alignColumns returns a table from tab\-separated text. It pads each column except the last to the widest cell plus the column gap, using terminal display widths.
 
 <a name="cutMiddle"></a>
 ## func cutMiddle
@@ -131,7 +131,7 @@ alignColumns returns the lines of the text with their cells set in columns. A ta
 func cutMiddle(text string, width int) string
 ```
 
-cutMiddle returns the text whole when it is no wider than the width. Wider text keeps its beginning and its end, in equal parts, around an ellipsis, so that it fits the width.
+cutMiddle returns text unchanged if it fits the display width. Otherwise it replaces the middle with an ellipsis and gives each end an equal column budget. The ellipsis remains even if it exceeds the available width.
 
 <a name="dedupePaths"></a>
 ## func dedupePaths
@@ -140,7 +140,7 @@ cutMiddle returns the text whole when it is no wider than the width. Wider text 
 func dedupePaths(diagnostic string, cause error) string
 ```
 
-dedupePaths returns the diagnostic with each path named once. An operating system error beneath the cause names the path of its failed call. Where the diagnostic quotes that path on the same line before the error, the text of the error gives way to its reason alone. An operating system error whose path the line does not quote stays whole, and so does every other cause, including each cause of a joined error.
+dedupePaths returns the diagnostic with a path error reduced to its underlying reason if the same line already quotes its path. It applies this rule separately to each cause in a joined error.
 
 <a name="displayDate"></a>
 ## func displayDate
@@ -149,7 +149,7 @@ dedupePaths returns the diagnostic with each path named once. An operating syste
 func displayDate(layoutKey string, timestamp time.Time) string
 ```
 
-displayDate formats a timestamp in local time, in the layout that the catalog holds under the key, or returns the unset marker for the zero time.
+displayDate formats the timestamp in local time using the layout named by the catalog key. It returns the unset marker for a zero timestamp.
 
 <a name="displayOperation"></a>
 ## func displayOperation
@@ -176,7 +176,7 @@ displayStatus returns the name of a status code.
 func displayValue(value any) string
 ```
 
-displayValue returns the text of a string, integer, boolean, or list value, with a list in brackets. It returns the unset marker for a nil pointer, a nil list, and an empty string.
+displayValue formats strings, string lists, and settings supplied as pointers to strings, integers, or booleans. It returns the unset marker for an unsupported value, a nil pointer or slice, or an empty plain string.
 
 <a name="escapeControls"></a>
 ## func escapeControls
@@ -185,7 +185,7 @@ displayValue returns the text of a string, integer, boolean, or list value, with
 func escapeControls(text string) string
 ```
 
-escapeControls returns the text with each control character, such as a line break or a tab, as its backslash escape, so that the text stays on one line and takes the room that it appears to take.
+escapeControls returns the text with each control character represented by its backslash escape.
 
 <a name="formatConfigurationField"></a>
 ## func formatConfigurationField
@@ -194,7 +194,7 @@ escapeControls returns the text with each control character, such as a line brea
 func formatConfigurationField(fieldLabel string, configuredValue any) string
 ```
 
-formatConfigurationField returns the terminal output for one setting: the label in a fixed\-width column with the value beside it, each wrapped onto further lines as needed. A list value is joined with commas, an unset value shows the unset marker, and an empty value shows the empty marker.
+formatConfigurationField returns a labeled setting wrapped to the configuration display width. It joins review patterns with commas and distinguishes empty values from unset settings.
 
 <a name="formatField"></a>
 ## func formatField
@@ -203,7 +203,7 @@ formatConfigurationField returns the terminal output for one setting: the label 
 func formatField(fieldLabel string, valueLines []string, labelWidth int) string
 ```
 
-formatField returns a label in a column of the given width with the lines of its value beside it. A label that does not fit its column with the gap after it continues on further lines, as do the further lines of the value.
+formatField returns the label and supplied value lines side by side, with the label wrapped and padded to its column width.
 
 <a name="formatListPaths"></a>
 ## func formatListPaths
@@ -212,7 +212,7 @@ formatField returns a label in a column of the given width with the lines of its
 func formatListPaths(action *store.Action) string
 ```
 
-formatListPaths returns the paths of a listed action, in the room that the list gives them: the source of a delete, and the source of a move, an arrow, and its destination. A delete's source is shortened as shortenPath describes, and the two paths of a move as shortenMove describes. A control character in a path is shown as escapeControls gives it.
+formatListPaths returns the source of a deletion or both paths of a move separated by an arrow. It escapes control characters and shortens the paths to fit the list column.
 
 <a name="isTerminal"></a>
 ## func isTerminal
@@ -230,7 +230,7 @@ isTerminal reports whether the writer is a terminal.
 func literalActions(actions []store.Action) []store.Action
 ```
 
-literalActions returns a copy of the actions in which each recorded failure shows the paths that it quotes with their own characters. The actions themselves are not changed, and a nil list stays nil.
+literalActions returns a copy of the actions with quoted values unescaped in failure messages. It returns nil for a nil slice.
 
 <a name="pathForms"></a>
 ## func pathForms
@@ -239,7 +239,7 @@ literalActions returns a copy of the actions in which each recorded failure show
 func pathForms(path string) []string
 ```
 
-pathForms returns the forms in which the list can show a path, each narrower than the one before. The first is the whole path. The next leave folders out of the middle, with an ellipsis in their place: the leading folder with ever fewer of the last folders, down to the parent alone; then the parent without the leading folder; then the leading folder without the parent; then the name without any folder. The last form is the name alone. A form that would be no narrower than the one before it is left out.
+pathForms returns progressively narrower versions of a path, starting with the full path and ending with the filename. Intermediate versions replace directories with an ellipsis.
 
 <a name="readAnswer"></a>
 ## func readAnswer
@@ -257,7 +257,7 @@ readAnswer reads one line from the reader and sends it on the channel with any r
 func render(writer io.Writer, asJSON bool, command string, result *saferm.Result) error
 ```
 
-render writes an operation's result to the writer, either as JSON or through the plain\-text template that fits the command and the contents of the result.
+render writes the command result to the supplied writer as text or JSON and returns any rendering or write error.
 
 <a name="renderJSON"></a>
 ## func renderJSON
@@ -266,13 +266,7 @@ render writes an operation's result to the writer, either as JSON or through the
 func renderJSON(writer io.Writer, command string, result *saferm.Result) error
 ```
 
-renderJSON writes the result as JSON:
-
-- the settings, for a result that has settings and no notice
-- the list of actions, for the list command
-- the action, for the view command
-
-For every other command it writes the whole result. A delete, move, dispose, restore, or purge result holds its actions in a list, also when it holds one action, with any problems beside them. Every action is written as literalActions returns it.
+renderJSON writes settings directly when there is no accompanying notice, an action array for list, or a single action for view when exactly one is present. Otherwise it writes the full result. Recorded failures contain their literal quoted values.
 
 <a name="renderList"></a>
 ## func renderList
@@ -281,7 +275,7 @@ For every other command it writes the whole result. A delete, move, dispose, res
 func renderList(writer io.Writer, result *saferm.Result) error
 ```
 
-renderList writes the text list of the result's actions. The "list" template gives each line its cells with a tab after every cell but the last, and renderList sets the cells of all lines in columns. It writes nothing when the template fails.
+renderList writes the action list as aligned text columns. If the template fails, it returns the error before writing to the supplied writer.
 
 <a name="renderTemplate"></a>
 ## func renderTemplate
@@ -299,7 +293,7 @@ renderTemplate executes the named result template with the data and writes the c
 func selectActions(matches []store.Action, limit int) []store.Action
 ```
 
-selectActions returns the actions that a text list shows, out of the matches in creation order: the pending matches, then the other matches, each group oldest first. A positive limit bounds the two groups together. The most recent pending matches fill it first, and the most recent of the other matches fill the room that is left. A limit of zero leaves no match out.
+selectActions takes matches in creation order and returns pending matches first, oldest first within each group. A positive limit selects the newest pending actions first, then fills any remaining places with the newest other actions.
 
 <a name="shortenMove"></a>
 ## func shortenMove
@@ -308,7 +302,7 @@ selectActions returns the actions that a text list shows, out of the matches in 
 func shortenMove(source, destination string, width int) (shownSource, shownDestination string)
 ```
 
-shortenMove returns a form of the source and a form of the destination of a move that together are no wider than the width. While the two are wider, the wider one gives way to its next narrower form, and the destination does when both are equally wide. Once one of them is down to its name, the other keeps giving way, so no name is cut while the two names fit the width. When the two names alone are still wider, their middles are cut out: a name that takes no more than half the width stays whole, and the other gets the rest.
+shortenMove returns the source and destination shortened to share the available display width. It removes directories from the wider path first, preserving both filenames until the names alone exceed the available width.
 
 <a name="shortenPath"></a>
 ## func shortenPath
@@ -317,7 +311,7 @@ shortenMove returns a form of the source and a form of the destination of a move
 func shortenPath(path string, width int) string
 ```
 
-shortenPath returns the widest form of the path, among those that pathForms gives, that is no wider than the width. When even the name alone is wider, it returns the name with its middle cut out.
+shortenPath returns the widest available path form that fits the given display width. If even the filename is too wide, it replaces the middle of the name with an ellipsis.
 
 <a name="shortenWords"></a>
 ## func shortenWords
@@ -326,7 +320,7 @@ shortenPath returns the widest form of the path, among those that pathForms give
 func shortenWords(words string) string
 ```
 
-shortenWords returns the words on one line, with each run of whitespace as one space. Words wider than listWordsWidth are cut so that, with the ellipsis that ends them, they take exactly that width. Empty words show the unset marker.
+shortenWords returns a single line for a reason or requester. It collapses whitespace, substitutes the unset marker for an empty string, and truncates long text to the column width with an ellipsis.
 
 <a name="wrapWords"></a>
 ## func wrapWords
@@ -372,9 +366,10 @@ type Terminal struct {
 func (terminal Terminal) Execute(ctx context.Context, request *saferm.Request) error
 ```
 
-Execute carries out the request through saferm.Run and writes its result. When the operation needs confirmation, Execute prompts for it, then either reruns the request as confirmed for the item of the question or writes a cancellation notice. When the item changed while the question was open, the confirmed request changes nothing, and Execute returns ErrFileChanged with the item's path. It writes a result that accompanies an error and returns that error.
+Execute runs the request and reports its result to the terminal.
 
-Execute returns ErrCommandUnfinished, with no other error, when the written result already says why the command did not finish: the confirmation was declined or left unanswered, or the delete or move that the command asked for was saved pending. The command's own action is the first action of its result.
+- If the request needs confirmation, Execute prompts on the error stream and reads from the input stream. On approval it retries with the observed occupant. If confirmation is required again, Execute returns ErrFileChanged.
+- It writes the result, including partial results on failure. After reporting a declined or unanswered prompt, or a newly pending delete or move, it returns ErrCommandUnfinished.
 
 <a name="Terminal.Failure"></a>
 ### func \(Terminal\) Failure
@@ -383,7 +378,7 @@ Execute returns ErrCommandUnfinished, with no other error, when the written resu
 func (terminal Terminal) Failure(err error) error
 ```
 
-Failure writes the error to the Errors stream, as a JSON object when JSON is set. The text is the error's literal form, which shows each quoted path with the path's own characters, and it names once a path that an operating system error repeats.
+Failure writes the diagnostic to the error stream, as plain text or a JSON error object. It displays quoted values literally and removes a repeated path from a system error when the same line already quotes that path.
 
 <a name="Terminal.ListActions"></a>
 ### func \(Terminal\) ListActions
@@ -392,7 +387,10 @@ Failure writes the error to the Errors stream, as a JSON object when JSON is set
 func (terminal Terminal) ListActions(ctx context.Context, request *saferm.Request, limit int) error
 ```
 
-ListActions carries out a list request through saferm.Run and writes the actions that match it. As text, it writes pending matches first and then the most recent of the other matches, each group oldest first, and never more matches than a positive limit. When matches are left out, a closing line gives the number written and the number of matches. As JSON, it writes every match, oldest first, unless the limit is positive; then it writes the most recent matches, newest first, up to the limit. A limit of zero leaves no match out.
+ListActions writes the actions matching the request to the output stream.
+
+- In text, it lists pending matches first and orders each group oldest first. A positive limit selects the newest pending matches first, then the newest remaining matches. If it omits any matches, it reports the shown and total counts.
+- In JSON, it lists all matches oldest first unless a positive limit selects the newest matches. It writes those newest first.
 
 <a name="Terminal.Version"></a>
 ### func \(Terminal\) Version
@@ -410,7 +408,7 @@ Version writes the version and a newline to the Output stream, or a JSON object 
 func (terminal Terminal) confirm(ctx context.Context, confirmation saferm.Confirmation) (bool, error)
 ```
 
-confirm writes the confirmation's prompt to the Errors stream, reads one line from Input, and reports whether that line confirms. The line confirms when it is y or yes in any letter case, or when it is empty and the confirmation defaults to yes. Input that ends before a full line does not confirm. The JSON prompt holds the question's text, path, default, and action IDs, and leaves out the observation of the occupant.
+confirm writes the question to the error stream and waits for a complete input line or context cancellation. It accepts y or yes in any case, or a blank line when yes is the default. End of input before a newline declines the question.
 
 <a name="Terminal.report"></a>
 ### func \(Terminal\) report
@@ -419,12 +417,15 @@ confirm writes the confirmation's prompt to the Errors stream, reads one line fr
 func (terminal Terminal) report(command string, result *saferm.Result, resultErr error) error
 ```
 
-report writes the result to the Output stream and returns the error that came with it, joined with any failure to write. It writes nothing for a nil result and for an error whose result is empty. A failure to write replaces ErrCommandUnfinished, because the result then explains nothing.
+report writes an available result to the output stream and returns the operation error joined with any write error. If an unfinished command’s result cannot be written, it returns the write error alone.
 
 <a name="answer"></a>
 ## type answer
 
-answer is one line read from the confirmation input, with the error that ended the read, if any.
+answer contains the result of reading a confirmation reply.
+
+- text: input through the first newline or read error
+- err: the error that ended the read, if any
 
 ```go
 type answer struct {
@@ -453,6 +454,6 @@ type invalidValueFormatter struct {
 func (formatter invalidValueFormatter) format(invalidValue string) (string, error)
 ```
 
-format returns the catalog error that names the value from the file, wrapped between words in the value column below the setting, or an empty string when the value is empty.
+format returns a wrapped diagnostic for the rejected setting value, or an empty string when no value was rejected. It colors the diagnostic red when color is enabled.
 
 Generated by [gomarkdoc](<https://github.com/princjef/gomarkdoc>)

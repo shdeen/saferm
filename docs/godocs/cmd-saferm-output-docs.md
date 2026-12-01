@@ -53,9 +53,10 @@ type Terminal struct {
 func (terminal Terminal) Execute(ctx context.Context, request *saferm.Request) error
 ```
 
-Execute carries out the request through saferm.Run and writes its result. When the operation needs confirmation, Execute prompts for it, then either reruns the request as confirmed for the item of the question or writes a cancellation notice. When the item changed while the question was open, the confirmed request changes nothing, and Execute returns ErrFileChanged with the item's path. It writes a result that accompanies an error and returns that error.
+Execute runs the request and reports its result to the terminal.
 
-Execute returns ErrCommandUnfinished, with no other error, when the written result already says why the command did not finish: the confirmation was declined or left unanswered, or the delete or move that the command asked for was saved pending. The command's own action is the first action of its result.
+- If the request needs confirmation, Execute prompts on the error stream and reads from the input stream. On approval it retries with the observed occupant. If confirmation is required again, Execute returns ErrFileChanged.
+- It writes the result, including partial results on failure. After reporting a declined or unanswered prompt, or a newly pending delete or move, it returns ErrCommandUnfinished.
 
 <a name="Terminal.Failure"></a>
 ### func \(Terminal\) Failure
@@ -64,7 +65,7 @@ Execute returns ErrCommandUnfinished, with no other error, when the written resu
 func (terminal Terminal) Failure(err error) error
 ```
 
-Failure writes the error to the Errors stream, as a JSON object when JSON is set. The text is the error's literal form, which shows each quoted path with the path's own characters, and it names once a path that an operating system error repeats.
+Failure writes the diagnostic to the error stream, as plain text or a JSON error object. It displays quoted values literally and removes a repeated path from a system error when the same line already quotes that path.
 
 <a name="Terminal.ListActions"></a>
 ### func \(Terminal\) ListActions
@@ -73,7 +74,10 @@ Failure writes the error to the Errors stream, as a JSON object when JSON is set
 func (terminal Terminal) ListActions(ctx context.Context, request *saferm.Request, limit int) error
 ```
 
-ListActions carries out a list request through saferm.Run and writes the actions that match it. As text, it writes pending matches first and then the most recent of the other matches, each group oldest first, and never more matches than a positive limit. When matches are left out, a closing line gives the number written and the number of matches. As JSON, it writes every match, oldest first, unless the limit is positive; then it writes the most recent matches, newest first, up to the limit. A limit of zero leaves no match out.
+ListActions writes the actions matching the request to the output stream.
+
+- In text, it lists pending matches first and orders each group oldest first. A positive limit selects the newest pending matches first, then the newest remaining matches. If it omits any matches, it reports the shown and total counts.
+- In JSON, it lists all matches oldest first unless a positive limit selects the newest matches. It writes those newest first.
 
 <a name="Terminal.Version"></a>
 ### func \(Terminal\) Version

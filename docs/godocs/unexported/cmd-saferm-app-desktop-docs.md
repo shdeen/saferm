@@ -6,7 +6,7 @@
 import "github.com/shdeen/saferm/cmd/saferm-app/desktop"
 ```
 
-Package desktop connects the GUI and SafeRM Notify to the operating system: handing a launch to a running instance, registering SafeRM Notify to start at login, opening the GUI for an action, and logging errors.
+Package desktop handles operating system integration for the SafeRM GUI and notifier, including launch requests, login registration, and error logging.
 
 ## Index
 
@@ -26,7 +26,12 @@ Package desktop connects the GUI and SafeRM Notify to the operating system: hand
 
 ## Constants
 
-<a name="optionReview"></a>Names of the options that name an activation on the GUI's command line.
+<a name="optionReview"></a>Launch options carry a review request to the desktop application.
+
+- optionReview: the action ID to show
+- optionDecision: the decision that needs confirmation
+- optionFailure: the diagnostic from a failed decision
+- optionResult: the JSON result accompanying a decision or failure
 
 ```go
 const (
@@ -56,7 +61,7 @@ const setupFile = "notifications.setup"
 func ForwardActivation(_ string) (bool, error)
 ```
 
-ForwardActivation forwards nothing and reports false. On macOS and Linux, Wails hands a launch to the running instance by itself.
+ForwardActivation returns false and nil on macOS and Linux, where the application handles second launches itself.
 
 <a name="LogError"></a>
 ## func LogError
@@ -65,7 +70,7 @@ ForwardActivation forwards nothing and reports false. On macOS and Linux, Wails 
 func LogError(operationErr error)
 ```
 
-LogError appends the error, with a timestamp and the process ID, to notifications.log in the SafeRM directory. A nil error writes nothing. When the log cannot be written, the error goes to the standard logger instead.
+LogError appends the error to notifications.log in the SafeRM directory with a UTC timestamp and process ID. It returns immediately for a nil error. If the log cannot be opened, it sends both the original and setup errors to the standard logger.
 
 <a name="Open"></a>
 ## func Open
@@ -74,7 +79,7 @@ LogError appends the error, with a timestamp and the process ID, to notification
 func Open(activation *Activation) error
 ```
 
-Open starts the GUI executable that is packaged with the running SafeRM Notify, with the arguments that name the activation. A GUI that is already running receives them instead. It returns ErrInputInvalid for an activation without a positive ID.
+Open starts the desktop executable packaged with SafeRM Notify, passing the supplied activation as launch arguments. It returns ErrInputInvalid for a nonpositive action ID or an error if the launch fails.
 
 <a name="Setup"></a>
 ## func Setup
@@ -83,7 +88,10 @@ Open starts the GUI executable that is packaged with the running SafeRM Notify, 
 func Setup(home, guiExecutable string) error
 ```
 
-Setup registers the SafeRM Notify executable that is packaged with the GUI executable to start at login, then writes a marker file in the SafeRM directory. Setup does nothing when the marker exists, so a user who later disables SafeRM Notify stays unregistered. It also does nothing when SafeRM Notify is not packaged.
+Setup configures the notifier packaged with the GUI unless it is missing or the registration marker already exists.
+
+- Registers the notifier to start at login.
+- Writes its executable path to a marker under the supplied home directory.
 
 <a name="acceptLaunch"></a>
 ## func acceptLaunch
@@ -92,7 +100,7 @@ Setup registers the SafeRM Notify executable that is packaged with the GUI execu
 func acceptLaunch(context.Context, *cli.Command) error
 ```
 
-acceptLaunch is the action of the command line that ParseActivation reads. It does nothing, because ParseActivation reads the parsed options itself.
+acceptLaunch accepts the parsed launch command and returns nil.
 
 <a name="notifierExecutablePath"></a>
 ## func notifierExecutablePath
@@ -101,7 +109,7 @@ acceptLaunch is the action of the command line that ParseActivation reads. It do
 func notifierExecutablePath(guiExecutable string) string
 ```
 
-notifierExecutablePath returns the location where this operating system's package places the SafeRM Notify executable, given the GUI executable's path.
+notifierExecutablePath returns the packaged notifier path for the supplied GUI executable on the current operating system.
 
 <a name="registerNotifier"></a>
 ## func registerNotifier
@@ -110,7 +118,7 @@ notifierExecutablePath returns the location where this operating system's packag
 func registerNotifier(notifierPath string) error
 ```
 
-registerNotifier registers SafeRM Notify as a login item through saferm\_register\_notifier. On failure, it returns ErrNotifierSetup with the system's description of the failure.
+registerNotifier registers the bundled SafeRM Notify login item by its identifier. On failure, it returns ErrNotifierSetup with the supplied notifier path and the system diagnostic.
 
 <a name="waitProcess"></a>
 ## func waitProcess
@@ -124,14 +132,12 @@ waitProcess waits for the started process to exit and logs its failure.
 <a name="Activation"></a>
 ## type Activation
 
-Activation is what a launch of the GUI asks the application to show.
+Activation describes the action and any notification response that a desktop launch asks the GUI to show. The list uses Go field names. JSON and TypeScript use lower camel case, so ID becomes id.
 
-Note: the fields are listed by their Go names. The generated TypeScript bindings spell the same fields in a different letter case.
-
-- ID: the action to reveal in the history list, or zero when the launch names none
-- Decision: store.ApproveDecision or store.DenyDecision, when a notification's decision on the action needs the question in Result.Confirmation; empty otherwise
-- Failure: the diagnostic of a notification's decision that already failed; empty otherwise
-- Result: what the notification's decision returned: the question for a Decision, or the partial result that came with a Failure
+- ID: the requested action ID, or zero for an ordinary launch
+- Decision: the decision to confirm, if any
+- Failure: the error message from a failed decision, if any
+- Result: the operation result accompanying the decision or failure
 
 ```go
 type Activation struct {
@@ -149,7 +155,7 @@ type Activation struct {
 func ParseActivation(commandLine []string) Activation
 ```
 
-ParseActivation returns the activation that a command line of the GUI names. The command line starts with the program's name and has the form "\-\-review \<id\> \[\-\-decision \<approve|deny\> | \-\-failure \<diagnostic\>\] \[\-\-result \<JSON of a saferm.Result\>\]". It returns the empty activation for any other command line: one without a positive ID, with a decision that is neither approve nor deny, with both a decision and a failure, with a result that is no JSON document, or with a surplus argument.
+ParseActivation reads the program name, positive \-\-review ID, and optional \-\-decision, \-\-failure, and \-\-result arguments. It returns an empty activation for invalid input, including a decision other than approve or deny, a decision combined with a failure message, or a result that cannot be decoded.
 
 <a name="Activation.formatArguments"></a>
 ### func \(\*Activation\) formatArguments

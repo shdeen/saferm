@@ -6,7 +6,7 @@
 import "github.com/shdeen/saferm/internal/appstrings"
 ```
 
-Package appstrings owns the shared, embedded product copy.
+Package appstrings provides the embedded product messages.
 
 ## Index
 

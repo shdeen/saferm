@@ -21,12 +21,15 @@ Package saferm exposes SafeRM operations independently of their user interface.
 
 <a name="Delete"></a>Commands name the operations that Run accepts.
 
-- Delete: moves an item into the trash directory
-- Dispose: approves or denies a pending action
-- Restore: returns a deleted or moved item to its source path
-- Purge: permanently removes deleted items from the trash directory
-- Cleanup: deletes the history records that are eligible for removal
-- Config: returns the settings or installs the default configuration file
+- Delete: request a recoverable delete.
+- Move: request a move to a destination path.
+- List: look up actions by type and status.
+- View: look up one action by ID.
+- Dispose: approve or deny a pending action.
+- Restore: return a deleted or moved item to its source path.
+- Purge: permanently remove specified items from the trash directory.
+- Cleanup: remove eligible action records from history.
+- Config: read settings or install the default configuration.
 
 ```go
 const (
@@ -45,16 +48,14 @@ const (
 <a name="Confirmation"></a>
 ## type Confirmation
 
-Confirmation describes a replacement or linked decision needing consent.
+Confirmation describes the choice that the caller must make before continuing a request. JSON and TypeScript lowercase the first letter of the listed Go field names, as in moveID.
 
-Note: the fields are listed by their Go names. The generated TypeScript bindings spell the same fields in a different letter case.
-
-- Prompt: the question template without a terminal answer hint; it may refer to .Path, .MoveID, and .BlockerID
-- Path: the item that would be replaced
-- Occupant: the item that a move or restore would replace, as it was observed for this question; the caller returns it in Request.ConfirmedOccupant with its confirmation. Nil for other questions
-- DefaultYes: whether an empty answer gives consent
-- MoveID: the move named by a combined decision, or zero for other questions
-- BlockerID: that move's occupying delete, or zero for other questions
+- Prompt: the question template, which can refer to Path, MoveID, or BlockerID.
+- Path: the path involved in the decision.
+- DefaultYes: whether an empty answer gives consent.
+- MoveID: the ID of the move in a combined decision, or zero otherwise.
+- BlockerID: the ID of that move’s occupying delete, or zero otherwise.
+- Occupant: the item observed at a move or restore destination, for resubmission with consent to replace it.
 
 ```go
 type Confirmation struct {
@@ -71,23 +72,29 @@ type Confirmation struct {
 <a name="Request"></a>
 ## type Request
 
-Request names one command and supplies its inputs.
+Request supplies the command and inputs for one SafeRM operation.
 
-- ExtraArguments: surplus positional arguments, which make the request invalid
-- ID: the decimal ID of the action for view, dispose, or restore
-- IDs: the decimal IDs of the actions for purge
-- Decision: store.ApproveDecision or store.DenyDecision, for dispose
-- Type: the action type that list returns, or empty for both types
-- Status: the status name or code that list returns, or empty for every status
-- Force: whether move or restore replaces an occupant, through a recoverable delete, without asking for confirmation; review still applies
-- Orphans: whether cleanup also deletes records whose files are missing
-- Default: whether config returns the embedded defaults instead of the loaded settings
-- Setup: whether config installs the default configuration file
-- Reset: whether that installation may replace an existing configuration file
-- Confirmed: whether the caller confirmed the Confirmation that an earlier Run returned
-- ConfirmedOccupant: the Occupant of the Confirmation that the caller confirmed; a confirmed move or restore replaces the item at its target only while that item still matches it
-- CLI: whether the command line made the request; the cli\-no\-notify setting then keeps the pending actions that the request saves from being pushed to SafeRM Notify
-- Foreground: whether the caller of a restore shows its outcome to the user itself, so that the pending occupying delete that the restore saves is not pushed to SafeRM Notify
+- ExtraArguments: surplus positional arguments that invalidate the request.
+- Command: the operation to run.
+- Source: the path of the item to delete or move.
+- Destination: the requested destination of a move.
+- Reason: the reason to record for a delete or move.
+- Requester: the optional name to record for the requester.
+- Description: the optional description to record for the action.
+- ID: the decimal action ID for view, dispose, or restore.
+- IDs: the decimal action IDs for purge.
+- Decision: approval or denial of a pending action.
+- Type: the action type to list, or empty for all types.
+- Status: the status name or code to list, or empty for all statuses.
+- Force: whether to consent to replacement of an occupant without a prompt.
+- Orphans: whether cleanup should include records with missing items.
+- Default: whether config should return the embedded defaults.
+- Setup: whether config should install the default configuration file.
+- Reset: whether setup may replace an existing configuration file after confirmation.
+- Confirmed: whether the caller agreed to the requested confirmation.
+- ConfirmedOccupant: the observation of the occupant that the caller agreed to replace.
+- CLI: whether the request came from the command line and is subject to cli\-no\-notify.
+- Foreground: whether the caller will present a restore’s pending occupying delete itself.
 
 ```go
 type Request struct {
@@ -118,17 +125,15 @@ type Request struct {
 <a name="Result"></a>
 ## type Result
 
-Result holds what one operation produced. A Result that accompanies an error retains recorded actions and attempted transfers, including partial failures.
+Result holds the outcome of a request, including partial results when an operation fails. JSON and TypeScript lowercase the first letter of the listed Go field names, as in actions.
 
-Note: the fields are listed by their Go names. The generated TypeScript bindings spell the same fields in a different letter case.
-
-- Actions: the actions that the operation recorded, changed, or looked up
-- Config: the settings that a config operation returns
-- Document: the default configuration document, when config was asked for the defaults
-- Notice: a message for the user
-- Removed: the IDs of the history records that cleanup deleted
-- Problems: the failure of each action that purge or cleanup could not process, and the warning for each directory that the review check of a delete or move could not read
-- Confirmation: the confirmation that the operation needs before it can proceed
+- Actions: the actions recorded, changed, attempted, or retrieved by the request.
+- Config: the settings returned by a configuration request.
+- Document: the embedded configuration document returned when defaults were requested.
+- Notice: a message for the user.
+- Removed: the IDs of records removed by cleanup.
+- Problems: diagnostics for failed batch operations or unreadable directories during review.
+- Confirmation: the question that requires an answer before the request can proceed.
 
 ```go
 type Result struct {
@@ -149,8 +154,6 @@ type Result struct {
 func Run(ctx context.Context, request *Request) (result Result, resultErr error)
 ```
 
-Run validates and carries out one request and returns its result, which may accompany an error. Run does not modify the request. When the operation needs confirmation, Run changes nothing and returns ErrConfirmation with Result.Confirmation set; the caller proceeds by resubmitting the request with Confirmed set and, for a Confirmation that holds an Occupant, with that Occupant in ConfirmedOccupant. Run asks again when the item at the target is no longer that unchanged occupant.
-
-For every command except config, Run opens the history database in the SafeRM directory, creating it when it is absent.
+Run validates a request and returns the operation’s result, which may be partial on error. It loads settings and opens the history database for commands other than config. On ErrConfirmation, the result contains the confirmation question and, when a move or restore would replace an occupant, the observation to submit with consent.
 
 Generated by [gomarkdoc](<https://github.com/princjef/gomarkdoc>)

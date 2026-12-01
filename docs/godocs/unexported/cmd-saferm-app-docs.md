@@ -48,7 +48,12 @@ Command saferm\-app opens the SafeRM desktop interface.
 
 ## Constants
 
-<a name="windowWidth"></a>Initial and minimum dimensions of the application window.
+<a name="windowWidth"></a>Window dimensions are measured in pixels.
+
+- windowWidth: initial window width
+- windowHeight: initial window height
+- minimumWidth: smallest permitted window width
+- minimumHeight: smallest permitted window height
 
 ```go
 const (
@@ -59,7 +64,10 @@ const (
 )
 ```
 
-<a name="defaultPageSize"></a>Page sizes that List applies.
+<a name="defaultPageSize"></a>Page sizes govern the desktop history list.
+
+- defaultPageSize: actions per page when the requested size is zero or negative
+- maximumPageSize: maximum number of actions per page
 
 ```go
 const (
@@ -80,13 +88,13 @@ const desktopRequester = "GUI"
 const documentationURL = "https://saferm.app/docs"
 ```
 
-<a name="failureEvent"></a>failureEvent is emitted to the frontend with the text of an error that a menu command met.
+<a name="failureEvent"></a>failureEvent carries a menu command’s error message to the frontend.
 
 ```go
 const failureEvent = "saferm:failure"
 ```
 
-<a name="reviewEvent"></a>reviewEvent is emitted to the frontend each time another launch activates this instance.
+<a name="reviewEvent"></a>reviewEvent tells the frontend that another launch activated this instance.
 
 ```go
 const reviewEvent = "saferm:review"
@@ -99,13 +107,7 @@ const reviewEvent = "saferm:review"
 func adaptRequest(request *saferm.Request) *saferm.Request
 ```
 
-adaptRequest returns the request as the desktop carries it out, whatever the supplied request says about these:
-
-- it is not a command\-line request and is not forced, so a replacement always returns its question
-- a restore is a foreground restore, because the GUI shows the restore's outcome itself
-- a delete or move has the requester GUI and no description
-
-It returns nil for a nil request.
+adaptRequest returns a copy with the command\-line and force options cleared. It marks only restores as foreground requests and assigns GUI as requester with an empty description for deletes and moves. It returns nil for a nil request.
 
 <a name="compareActions"></a>
 ## func compareActions
@@ -114,7 +116,7 @@ It returns nil for a nil request.
 func compareActions(firstAction, secondAction store.Action) int
 ```
 
-compareActions orders pending actions before all other actions, and orders the actions within each of those two groups by descending ID.
+compareActions returns a negative, zero, or positive value according to the history order of the two actions. Pending actions come first, then descending IDs decide the order within each group.
 
 <a name="findAction"></a>
 ## func findAction
@@ -123,7 +125,7 @@ compareActions orders pending actions before all other actions, and orders the a
 func findAction(actions []store.Action, actionID int64) int
 ```
 
-findAction returns the position of the action that has the ID, or \-1 when the actions hold none.
+findAction returns the index of the action with the supplied ID, or \-1 if it is absent.
 
 <a name="limitPageSize"></a>
 ## func limitPageSize
@@ -132,7 +134,7 @@ findAction returns the position of the action that has the ID, or \-1 when the a
 func limitPageSize(pageSize int) int
 ```
 
-limitPageSize returns the page size that the history list applies for a requested one: 20 for a nonpositive size, and at most 100.
+limitPageSize returns the requested number of actions per page, capped at 100. Zero and negative sizes select the default of 20.
 
 <a name="listActions"></a>
 ## func listActions
@@ -141,7 +143,7 @@ limitPageSize returns the page size that the history list applies for a requeste
 func listActions(ctx context.Context, actionType, status string) ([]store.Action, error)
 ```
 
-listActions returns the actions that match the type and status filters in the order of the history list: pending actions first, and the newest first among the pending actions and among the others.
+listActions returns matching actions with pending actions first and IDs descending within each group.
 
 <a name="main"></a>
 ## func main
@@ -159,11 +161,7 @@ main runs the desktop application. On failure, it writes the error to standard e
 func newApplicationMenu(windowService *WindowService) *application.Menu
 ```
 
-newApplicationMenu returns the menu bar that the application shows on macOS. It holds the application menu, File with Close, the text commands of Edit, the zoom and full\-screen commands of View, the Window menu, and Help with Learn More, which opens the documentation through the window service.
-
-The menu leaves out the commands that reload the window, which would discard what an open form holds, and Paste and Match Style, because every field holds plain text.
-
-The About item loses its role. macOS answers an item of that role with its own panel, which shows the bundle's version keys. Without the role, the item runs its handler, which shows the application's name and description: the version of the running build.
+newApplicationMenu returns the macOS menu bar with the application’s About handler and the window service’s Learn More command.
 
 <a name="runApplication"></a>
 ## func runApplication
@@ -172,7 +170,7 @@ The About item loses its role. macOS answers an item of that role with its own p
 func runApplication() error
 ```
 
-runApplication creates the application window with its services and runs the application until it quits. A launch while another instance is running is handed to that instance instead. On macOS the application shows the menu bar that newApplicationMenu returns, About SafeRM shows the build's version, and the Tab key reaches every control of the window, as it does on Windows and Linux; the macOS web view otherwise stops only at text fields.
+runApplication forwards a second launch to the running application or starts the desktop window with its services. It returns any error from forwarding the launch or running the application.
 
 <a name="setupNotifier"></a>
 ## func setupNotifier
@@ -186,14 +184,12 @@ setupNotifier handles application startup by calling desktop.Setup for this exec
 <a name="ActionLocation"></a>
 ## type ActionLocation
 
-ActionLocation says where the history list shows one action.
+ActionLocation identifies the history page and filters that reveal an action. The list uses Go field names. JSON and TypeScript use lower camel case, so TypeFilter becomes typeFilter.
 
-Note: the fields are listed by their Go names. The generated TypeScript bindings spell the same fields in a different letter case.
-
-- Exists: whether history holds the action
-- TypeFilter: the supplied type filter when the action matches it, and empty otherwise
-- StatusFilter: the supplied status filter when the action matches it, and empty otherwise
-- Page: the 1\-based page that holds the action under TypeFilter and StatusFilter
+- Exists: whether history contains the action
+- TypeFilter: the requested action type if it matches, or an empty filter
+- StatusFilter: the requested status if it matches, or an empty filter
+- Page: the page number starting at one, or zero for a missing action
 
 ```go
 type ActionLocation struct {
@@ -207,14 +203,13 @@ type ActionLocation struct {
 <a name="ActionPage"></a>
 ## type ActionPage
 
-ActionPage contains one page of the actions that match the List filters.
+ActionPage contains a page of filtered action history. The list uses Go field names. JSON and TypeScript use lower camel case, so PageSize becomes pageSize.
 
-Note: the fields are listed by their Go names. The generated TypeScript bindings spell the same fields in a different letter case.
-
-- Total: the number of matching actions across all pages
-- Pending: the number of matching actions that are pending
-- Page: the 1\-based page number, after clamping
-- PageSize: the page size that List applied
+- Actions: the matching actions on this page
+- Total: the number of matching actions on all pages
+- Pending: the number of pending actions on all matching pages
+- Page: the displayed page number, starting at one
+- PageSize: the maximum number of actions on this page
 
 ```go
 type ActionPage struct {
@@ -256,7 +251,11 @@ ChooseFile prompts for an existing file and returns the selected path, or an emp
 <a name="OperationResponse"></a>
 ## type OperationResponse
 
-OperationResponse carries an operation's result together with its error message, which is empty on success, and its outcome. A Go error return would make Wails reject the call and discard the result.
+OperationResponse contains the result of a desktop request, including partial results on failure. The list uses Go field names. JSON and TypeScript use lower camel case, so Outcome becomes outcome.
+
+- Result: the data returned by the operation
+- Error: the error message, or an empty string on success
+- Outcome: the status of the request
 
 ```go
 type OperationResponse struct {
@@ -282,7 +281,7 @@ type OperationService struct{}
 func (*OperationService) DirectoryExists(directoryPath string) (bool, error)
 ```
 
-DirectoryExists reports whether the supplied path names an existing directory, as config.DirectoryExists determines it.
+DirectoryExists checks whether the supplied path identifies an existing directory for the current user.
 
 <a name="OperationService.List"></a>
 ### func \(\*OperationService\) List
@@ -291,7 +290,7 @@ DirectoryExists reports whether the supplied path names an existing directory, a
 func (*OperationService) List(ctx context.Context, actionType, status string, page, pageSize int) (ActionPage, error)
 ```
 
-List returns one page of the actions that match the type and status filters. Pending actions come first; pending actions and the remaining actions are each ordered newest first. A nonpositive page size becomes 20, a page size above 100 becomes 100, and the page number is clamped to the available pages.
+List returns a page of matching actions, with pending actions first and IDs descending within each group. It clamps the page number between one and the last page. A nonpositive size selects 20 actions per page, and sizes above 100 select 100.
 
 <a name="OperationService.Locate"></a>
 ### func \(\*OperationService\) Locate
@@ -300,7 +299,7 @@ List returns one page of the actions that match the type and status filters. Pen
 func (*OperationService) Locate(ctx context.Context, actionID int64, actionType, status string, pageSize int) (ActionLocation, error)
 ```
 
-Locate returns where List shows the action that has the ID, given the type and status filters in use and the page size. A filter that the action does not match is dropped, so that the action is on the returned page under the filters that the location keeps. Locate reports an ID that history does not hold as an action that does not exist, with no error.
+Locate returns the page containing the action ID at the requested page size. It drops filters that exclude the action and returns an empty location without an error if the action is absent.
 
 <a name="OperationService.OpenConfiguration"></a>
 ### func \(\*OperationService\) OpenConfiguration
@@ -318,7 +317,7 @@ OpenConfiguration opens the configuration file in its associated application.
 func (*OperationService) RuleMalformed(pattern string) bool
 ```
 
-RuleMalformed reports whether the review pattern is malformed, as review.Malformed determines it.
+RuleMalformed reports whether a review pattern has invalid syntax.
 
 <a name="OperationService.Run"></a>
 ### func \(\*OperationService\) Run
@@ -327,7 +326,7 @@ RuleMalformed reports whether the review pattern is malformed, as review.Malform
 func (*OperationService) Run(ctx context.Context, request *saferm.Request) OperationResponse
 ```
 
-Run carries out the request through saferm.Run, as the desktop request that adaptRequest returns for it, and returns the result with any error as text and with the outcome that nameOutcome returns.
+Run submits a desktop copy of the request to saferm.Run and returns the operation result, outcome, and any error message.
 
 <a name="OperationService.Statuses"></a>
 ### func \(\*OperationService\) Statuses
@@ -350,19 +349,19 @@ UpdateSettings saves the supplied settings changes through config.Update and ret
 <a name="Outcome"></a>
 ## type Outcome
 
-Outcome names what became of a request that Run carried out.
+Outcome identifies the result of a desktop request.
 
 ```go
 type Outcome string
 ```
 
-<a name="Completed"></a>Outcomes of a request.
+<a name="Completed"></a>Desktop request outcomes describe what the caller should display.
 
-- Completed: the request finished, or it looked something up
-- Confirmation: nothing changed, and Result.Confirmation holds the question to ask first
-- Pending: the request awaits a review decision: the delete or move that it asked for was saved pending, or its restore waits for the pending delete of the item at the original path
-- Canceled: the request was canceled before it finished
-- Failed: the request reported an error, which Result's actions and problems may accompany
+- Completed: the request succeeded
+- Confirmation: the request needs an answer to the question in the result
+- Pending: the requested action or a deletion required for restore awaits review
+- Canceled: the request was canceled or its deadline expired
+- Failed: the request returned another error
 
 ```go
 const (
@@ -381,18 +380,16 @@ const (
 func nameOutcome(request *saferm.Request, result saferm.Result, runErr error) Outcome
 ```
 
-nameOutcome names what became of a request, given the result and the error that saferm.Run returned for it:
+nameOutcome returns Pending for a successful delete or move if its first action is pending and Completed for other successful requests. It returns Failed on error with three exceptions.
 
-- without an error, a delete or move whose own action was saved pending is Pending, and every other request is Completed
-- an error that is only the wait for a question, with that question in the result, is Confirmation
-- an error that is only a restore's wait for a pending delete is Pending
-- an error that is only a cancellation is Canceled
-- every other error is Failed, also when it joins another cause to one of those three
+- It returns Confirmation for ErrConfirmation alone when the result contains a question.
+- It returns Pending for ErrRestorePending alone.
+- It returns Canceled when every cause indicates cancellation or deadline expiry.
 
 <a name="WindowService"></a>
 ## type WindowService
 
-WindowService holds what a launch asked the application to show, and gives the frontend the build's version and the documentation.
+WindowService gives the frontend access to pending review requests, the build version, and the documentation.
 
 ```go
 type WindowService struct {
@@ -400,8 +397,7 @@ type WindowService struct {
     window *application.WebviewWindow
     // mutex guards activation.
     mutex sync.Mutex
-    // activation is what the most recent launch asked the frontend to show and
-    // the frontend has yet to take.
+    // activation is the latest review request that TakeReview has yet to consume.
     activation desktop.Activation
 }
 ```
@@ -422,7 +418,7 @@ OpenDocumentation opens the SafeRM documentation in the default browser.
 func (service *WindowService) TakeReview() desktop.Activation
 ```
 
-TakeReview returns what the most recent launch asked the frontend to show, or the empty activation when there is nothing. It clears that activation, so the next call returns the empty one.
+TakeReview returns and clears the window service’s pending activation. It returns an empty activation when none is waiting.
 
 <a name="WindowService.Version"></a>
 ### func \(\*WindowService\) Version
@@ -431,7 +427,7 @@ TakeReview returns what the most recent launch asked the frontend to show, or th
 func (*WindowService) Version() string
 ```
 
-Version returns the version of the running build, as release.Version returns it, or the catalog's unset marker for a build that carries none.
+Version returns the running build’s version or the display marker for an unset version.
 
 <a name="WindowService.activate"></a>
 ### func \(\*WindowService\) activate
@@ -440,11 +436,11 @@ Version returns the version of the running build, as release.Version returns it,
 func (service *WindowService) activate(data application.SecondInstanceData)
 ```
 
-activate handles another launch of the application, given that launch's command line. It performs the following:
+activate handles the arguments from another launch.
 
-- replaces the activation with the one that the launch names; a launch that names no action leaves an activation that the frontend has yet to take
-- shows and focuses the window
-- emits reviewEvent
+- Stores the new activation if the arguments identify an action.
+- Shows and focuses the application window if it exists.
+- Sends the review event to the frontend.
 
 <a name="WindowService.formatAbout"></a>
 ### func \(\*WindowService\) formatAbout
@@ -453,7 +449,7 @@ activate handles another launch of the application, given that launch's command 
 func (service *WindowService) formatAbout() string
 ```
 
-formatAbout returns the text that About SafeRM shows under the application's name: the version that Version returns, once.
+formatAbout returns the version text for the About SafeRM dialog.
 
 <a name="WindowService.learnMore"></a>
 ### func \(\*WindowService\) learnMore
@@ -462,6 +458,6 @@ formatAbout returns the text that About SafeRM shows under the application's nam
 func (service *WindowService) learnMore(_ *application.Context)
 ```
 
-learnMore handles a click on the Learn More menu item by opening the documentation. It logs a failure to open it and emits failureEvent with the failure's text, so that the frontend shows it.
+learnMore opens the documentation when the user selects Learn More. If it cannot open the documentation, it logs the error and sends its message to the frontend.
 
 Generated by [gomarkdoc](<https://github.com/princjef/gomarkdoc>)
