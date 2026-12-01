@@ -48,7 +48,7 @@ When the file sets a value that SafeRM can't use, `saferm config` shows an error
 
 When the file leaves out `require-review`, there are no review rules and nothing needs approval. An empty array has the same effect.
 
-SafeRM ignores keys it doesn't recognize, including misspelled ones. A malformed review rule doesn't stop a request from being recorded: every delete and move is recorded as pending, reports the rule as an error, and exits with status 1; see [Empty and malformed rules](review-rules.md#empty-and-malformed-rules). A file that isn't valid TOML, or whose `require-review` isn't an array of strings, stops every command except `saferm help`, `saferm config --default`, and `saferm config --setup`.
+SafeRM ignores keys it doesn't recognize, including misspelled ones. A malformed review rule doesn't stop a request from being recorded: every delete and move is recorded as pending, and its command reports the rule as an error and exits with status 1; see [Empty and malformed rules](review-rules.md#empty-and-malformed-rules). When the file isn't valid TOML, or its `require-review` isn't an array of strings, SafeRM stops every command except `saferm help`, `saferm config --default`, and `saferm config --setup`.
 
 ## Files in ~/.saferm
 
@@ -63,4 +63,4 @@ SafeRM creates these files and folders readable only by you.
 
 Uninstalling SafeRM leaves this folder in place.
 
-Revised 2026-11-28
+Revised 2026-11-29

@@ -45,7 +45,7 @@ A `.` is an ordinary character to `*` and `?`: `*.p*` matches `.p`, `xyz.p`, and
 
 `*` and `?` always stand for part of one name. `/a/*` matches each item directly inside `/a`, and not `/a` itself.
 
-In a path rule, the one character that a set matches can be a `/` when the set covers it. `[!abc]` covers `/`, because `/` is not listed, so `/work/a[!x]b` matches `/work/a/b`. In a name rule this can't happen, because a name holds no `/`.
+In a path rule, the one character that a set matches can be a `/` when the set covers it. `[!abc]` covers `/`, because `/` is not listed, so `/work/a[!x]b` matches `/work/a/b`. In a name rule, this can't happen, because a name holds no `/`.
 
 `**` works like this in a path rule:
 
@@ -69,7 +69,7 @@ SafeRM follows links only in the folder names that a rule spells out:
 
 - SafeRM follows them in the folder that the rule is measured from and in each name after it. It stops at the first name that holds a `*`, `?`, `[`, `{`, or `\`, because a name like that stands for many names and can't be looked up on disk. In `~/Projects/*/secrets`, SafeRM follows links in `~/Projects` only.
 - A path rule in which no name holds one of those characters spells out the path of one item. When that item is a symbolic link, the rule protects both the link and the item it points to. The rule `~/MyDocuments/` protects the link `~/MyDocuments`, the folder `~/My Documents`, and everything inside that folder.
-- A folder that a link leads to keeps its exact name. If the link points to a folder named `Album[1]`, the rule means that folder, and not a folder named `Album1`.
+- When a link leads to a folder, that folder keeps its exact name. If the link points to a folder named `Album[1]`, the rule means that folder, and not a folder named `Album1`.
 
 Any other rule that matches a link protects the link alone. That covers a name rule, and a path rule in which some name holds one of those characters.
 
@@ -177,8 +177,8 @@ With `~/Contracts/` as the only rule, SafeRM reads nothing inside `~/Downloads/o
 
 SafeRM may be unable to open a folder it has to read. It still checks everything it can open:
 
-- If an item it can see is protected, the request is pending and records that rule, as usual.
-- If no item it can see is protected, the request is pending as well, because a protected item may sit inside the folder that couldn't be read. The request records the first rule in the list that could protect an item inside such a folder, and SafeRM prints a warning that names each folder it couldn't read. With `-j`, the warning is an entry in the result's `problems` array; see [Errors and warnings](cli-output.md#errors-and-warnings).
+- If it can see a protected item, the request is pending and records the rule that protects it, as usual.
+- If it can see no protected item, the request is pending as well, because a protected item may sit inside the folder that couldn't be read. The request records the first rule in the list that could protect an item inside such a folder, and SafeRM prints a warning that names each folder it couldn't read. With `-j`, the warning is an entry in the result's `problems` array; see [Errors and warnings](cli-output.md#errors-and-warnings).
 
 A request never fails because a folder can't be read. A folder that SafeRM has no reason to read never makes a request pending.
 
@@ -186,4 +186,4 @@ A request never fails because a folder can't be read. A folder that SafeRM has n
 
 Restoring doesn't check the rules against the item being restored. When a restore replaces an item at the original path, the delete of that item is checked like any other delete; see [Replacing an existing item](replacements.md). Purge and cleanup don't use the rules.
 
-Revised 2026-11-28
+Revised 2026-11-29

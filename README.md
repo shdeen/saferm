@@ -68,7 +68,7 @@ Or use the install script shown under [Linux](#linux), which works on macOS 13 o
 Run this in PowerShell 5.1 or later:
 
 ```powershell
-irm https://github.com/shdeen/saferm/releases/latest/download/install.ps1 | iex
+irm https://saferm.app/install.ps1 | iex
 ```
 
 The installer adds SafeRM to your `PATH`, including in the current PowerShell session, and installs WebView2 if it is missing.
@@ -76,7 +76,7 @@ The installer adds SafeRM to your `PATH`, including in the current PowerShell se
 ### Linux
 
 ```sh
-curl -fsSL https://github.com/shdeen/saferm/releases/latest/download/install.sh | sh
+curl -fsSL https://saferm.app/install.sh | sh
 ```
 
 The script verifies the download with `sha256sum` or `shasum`. It installs a `.deb` package on Ubuntu 24.04 and compatible APT systems, and an `.rpm` package on Fedora 44 and compatible DNF systems.
@@ -144,9 +144,18 @@ A pending request shows what the agent wants to do and why. Its details show wha
 
 SafeRM Notify is optional. It shows a pending request as a desktop notification, where you can decide it or open it in the app. A pending request stays in the app's list until you decide it, and the **Pending** status filter shows those alone.
 
-<p align="center">
-  <img src="images/notify-pending-request.png" alt="A macOS notification titled Move: .env, requested by Claude Code, with Approve, Deny, and Review" width="382">
-</p>
+<table align="center">
+  <tr>
+    <th>macOS</th>
+    <th>Windows</th>
+    <th>Linux (Ubuntu)</th>
+  </tr>
+  <tr>
+    <td><img src="images/notification-macos.png" alt="A macOS notification from SafeRM below the menu bar: Delete: config-bak.yml, requested by Claude Code, with its menu open on Approve, Deny, and Review" width="240"></td>
+    <td><img src="images/notification-windows.png" alt="The same request as a Windows notification above the taskbar, with the buttons Approve, Deny, and Review" width="240"></td>
+    <td><img src="images/notification-linux.png" alt="The same request as an Ubuntu notification below the top bar, with the buttons Approve, Deny, and Review" width="240"></td>
+  </tr>
+</table>
 
 [Review rules](https://saferm.app/docs/review-rules) describes the pattern syntax, and [Notifications](https://saferm.app/docs/notifications) covers the notifier.
 
@@ -212,4 +221,4 @@ A command exits with status 0 only when it did what you asked. A request that is
 | | [Notifications](https://saferm.app/docs/notifications) | [CLI output and JSON](https://saferm.app/docs/cli-output) |
 | | [Troubleshooting](https://saferm.app/docs/troubleshooting) | |
 
-Revised 2026-11-28
+Revised 2026-11-30

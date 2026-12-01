@@ -13,7 +13,7 @@ brew install --cask shdeen/tap/saferm
 Or use the install script, on macOS 13 or later:
 
 ```sh
-curl -fsSL https://github.com/shdeen/saferm/releases/latest/download/install.sh | sh
+curl -fsSL https://saferm.app/install.sh | sh
 ```
 
 Run the script as your regular user. It asks for administrator access when it needs it. It installs `/Applications/SafeRM.app` and links the CLI at `/usr/local/bin/saferm`.
@@ -23,7 +23,7 @@ Run the script as your regular user. It asks for administrator access when it ne
 In PowerShell 5.1 or later:
 
 ```powershell
-irm https://github.com/shdeen/saferm/releases/latest/download/install.ps1 | iex
+irm https://saferm.app/install.ps1 | iex
 ```
 
 SafeRM installs for the current user, by default in `AppData\Local\Programs\SafeRM` in your profile. The installer adds that folder to your user `PATH`, including in the current PowerShell session, and installs WebView2 if it is missing.
@@ -31,7 +31,7 @@ SafeRM installs for the current user, by default in `AppData\Local\Programs\Safe
 ## Linux
 
 ```sh
-curl -fsSL https://github.com/shdeen/saferm/releases/latest/download/install.sh | sh
+curl -fsSL https://saferm.app/install.sh | sh
 ```
 
 Run the script as your regular user. It asks for administrator access when it needs it. It verifies the download with `sha256sum` or `shasum`.
@@ -95,4 +95,4 @@ Close SafeRM and run the install command again. Your configuration, history, and
 
 Uninstalling leaves `~/.saferm` in place, with your configuration, history, and the default trash directory.
 
-Revised 2026-11-28
+Revised 2026-11-29

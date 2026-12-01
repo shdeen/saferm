@@ -141,7 +141,7 @@ For example, with `-j`:
 }
 ```
 
-A warning that a notification couldn't be delivered is plain text on standard error, not JSON. Don't parse standard error as one JSON value.
+When a notification can't be delivered, the warning is plain text on standard error, not JSON. Don't parse standard error as one JSON value.
 
 ## In scripts
 
@@ -164,4 +164,4 @@ if ! result=$(saferm delete --json "$target" "Remove stale build output"); then
 fi
 ```
 
-Revised 2026-11-28
+Revised 2026-11-29

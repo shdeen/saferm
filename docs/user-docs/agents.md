@@ -32,7 +32,7 @@ Each command prints the ID and status of every action that it created or changed
 
 - A `completed` delete or move has already happened. You can restore it later.
 - A `pending` action leaves its item in place until you approve or deny it. Its command exits with status 1 and still prints the pending action. The agent should read the output, report the ID to you, and not send the request again. See [Review requests](review.md).
-- A result can hold more than one action. A move onto an existing item returns the move and the delete of that item, and that delete can already be complete while the move is pending. The agent should read the status of every action in the result before it says which files changed. See [Replacing an existing item](replacements.md).
+- A result can hold more than one action. A move onto an existing item returns two actions: the move, and the delete of that item. The delete can already be complete while the move is pending. The agent should read the status of every action in the result before it says which files changed. See [Replacing an existing item](replacements.md).
 - A move or restore onto an existing item asks for confirmation on standard input. If the agent's command receives no input, the question counts as declined: nothing changes, and the command exits with status 1. `--force` skips the question.
 
 [In scripts](cli-output.md#in-scripts) describes how to read a result as JSON.
@@ -46,4 +46,4 @@ To stop your agent from running destructive commands directly, set its harness p
 
 For another harness, see its documentation on command permissions.
 
-Revised 2026-11-28
+Revised 2026-11-29

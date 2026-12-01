@@ -219,6 +219,6 @@ Declining changes nothing and exits with status 1. With `--json`, the question a
 
 Results go to standard output. Errors and questions go to standard error. A command that exits with status 1 still prints what it recorded or completed: a pending action with its ID, the actions that a replacement or a purge of several items finished, and each problem. Pending status adds no error of its own, because the result already says that the request is pending. A notification that couldn't be delivered doesn't make a command fail.
 
-In scripts, use `--json`, and after status 1 read standard output before you decide what to do. A pending request is already recorded, so don't run it again; see [In scripts](cli-output.md#in-scripts). See [Troubleshooting](troubleshooting.md) for failures.
+In scripts, use `--json`. After a command exits with status 1, read standard output before you decide what to do. A pending request is already recorded, so don't run it again; see [In scripts](cli-output.md#in-scripts). See [Troubleshooting](troubleshooting.md) for failures.
 
-Revised 2026-11-28
+Revised 2026-11-29

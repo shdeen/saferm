@@ -9,7 +9,7 @@ SafeRM doesn't intercept `rm`, `mv`, or other programs that change files. It pro
 - **Delete:** the item goes to SafeRM's trash directory, and its original path is recorded.
 - **Move:** the original path is recorded, so the move can be reversed. If an item already occupies the destination, that item goes to trash first, as a delete of its own, instead of being overwritten.
 - **Restore:** the item returns to its original path. If another item now occupies that path, that item goes to trash first.
-- **Review rules:** a delete or move that affects an item that a rule protects stays pending, with the item in place, until you approve or deny it.
+- **Review rules:** when a delete or move affects an item that a rule protects, it stays pending, with the item in place, until you approve or deny it.
 
 Trash is never emptied automatically. Only purging items from trash and cleaning up history are permanent, and cleanup removes the records that are needed to reverse moves. See [Restore and clean up](recovery.md).
 
@@ -46,4 +46,4 @@ The CLI and the desktop app run the same file operations and share one configura
 - [Command line](cli.md): commands, options, confirmations, and exit status.
 - [CLI output and JSON](cli-output.md): result shapes, JSON fields, and use in scripts.
 
-Revised 2026-11-28
+Revised 2026-11-29

@@ -18,7 +18,7 @@ On its first start, SafeRM Notify asks for permission to show notifications. If 
 
 ## When a notification appears
 
-A notification appears whenever SafeRM records a pending request: a delete or move that needs approval under a review rule, or the pending delete of an existing item that a move or restore would replace. A request that was decided before the notification could appear is skipped. Actions that complete at once don't produce notifications. A pending request made through the `saferm` command produces none when `cli-no-notify = true`; see [Settings](configuration.md#settings).
+A notification appears whenever SafeRM records a pending request: a delete or move that needs approval under a review rule, or the pending delete of an existing item that a move or restore would replace. If a request is decided before its notification can appear, no notification is shown. Actions that complete at once don't produce notifications. A pending request made through the `saferm` command produces none when `cli-no-notify = true`; see [Settings](configuration.md#settings).
 
 The notification names the action's type and the item, and the requester when the request gave one.
 
@@ -34,8 +34,8 @@ Clicking the notification also opens the desktop app at the request. See [Open a
 
 **Approve** and **Deny** finish without opening the app when the decision can be carried out at once. SafeRM Notify opens the app, or brings the running app to the front, in two cases:
 
-- The request is a move whose blocker is still pending. Nothing has changed yet. The app asks whether to decide both actions, and decides them only after **Yes**; see [Decide a move and its blocker](replacements.md#decide-a-move-and-its-blocker). If the move, or the delete that it waits for, was decided elsewhere before the app opened, the app asks nothing and shows the action with its current buttons.
-- The decision failed, for example because the request was already decided elsewhere or the item changed. The app names the action and shows the error and the actions that the attempt left recorded, also when the action itself is no longer in the history. It doesn't repeat the decision.
+- The request is a move whose blocker is still pending. Nothing has changed yet. The app asks whether to decide both actions, and decides them only after **Yes**; see [Decide a move and its blocker](replacements.md#decide-a-move-and-its-blocker). If the move or its blocker was decided elsewhere before the app opened, the app asks nothing and shows the action with its current buttons.
+- The decision failed, for example because the request was already decided elsewhere or the item changed. The app names the action and shows the error and the actions that the attempt left recorded, even when the action itself is no longer in the history. It doesn't repeat the decision.
 
 SafeRM Notify shows no dialogs of its own. If it can't open the app, it records the error in `~/.saferm/notifications.log`.
 
@@ -69,4 +69,4 @@ If SafeRM Notify isn't running, requests are still saved, without a notification
 
 The desktop app and SafeRM Notify record their errors in `~/.saferm/notifications.log`. SafeRM never shortens or removes this file.
 
-Revised 2026-11-28
+Revised 2026-11-29

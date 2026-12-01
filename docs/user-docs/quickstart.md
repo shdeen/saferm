@@ -11,13 +11,13 @@ brew install --cask shdeen/tap/saferm
 On Windows, in PowerShell:
 
 ```powershell
-irm https://github.com/shdeen/saferm/releases/latest/download/install.ps1 | iex
+irm https://saferm.app/install.ps1 | iex
 ```
 
-On Linux:
+On Linux, or on macOS without Homebrew:
 
 ```sh
-curl -fsSL https://github.com/shdeen/saferm/releases/latest/download/install.sh | sh
+curl -fsSL https://saferm.app/install.sh | sh
 ```
 
 Then open SafeRM once from your applications menu. Its first launch sets SafeRM Notify to start when you log in. On macOS, approve the login item and notifications in System Settings if asked.
@@ -76,4 +76,4 @@ Without the desktop app, run `saferm config --setup` and add the rule to the `re
 - [Restore and clean up](recovery.md): restoring, permanent deletion, and history cleanup.
 - [Command line](cli.md): every command. `saferm help <command>` shows a command's options.
 
-Revised 2026-11-28
+Revised 2026-11-29

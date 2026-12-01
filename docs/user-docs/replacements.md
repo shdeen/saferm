@@ -42,8 +42,8 @@ If you decide the move while its blocker is still pending, SafeRM asks whether t
 
 If you decide the blocker by itself:
 
-- Approving it sends the occupant to trash. A waiting move that needed no approval of its own then runs. A move that did need approval stays pending.
-- Denying it denies every move that waits for it. So does a failure while carrying it out.
+- Approving it sends the occupant to trash. A waiting move then runs if it needed no approval of its own, and stays pending if it did.
+- Denying it denies every move that waits for it. A failure while carrying it out denies them too.
 
 Denying a move doesn't bring back an occupant that is already in trash. Restore the occupant's delete for that.
 
@@ -77,4 +77,4 @@ saferm restore <delete-id>
 
 This order assumes that the move completed. If the move is pending, denied, or failed, check where both items actually are before you restore either one.
 
-Revised 2026-11-28
+Revised 2026-11-29

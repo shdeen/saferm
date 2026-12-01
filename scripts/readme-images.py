@@ -1,15 +1,12 @@
 #!/usr/bin/env python3
-"""Retakes the app images that README.md shows, each in the light and the dark color scheme:
-the Operations page, a pending request with its details open, and three rows of the list
-that show a restorable, a denied, and a restored delete.
+"""Capture the README screenshots in both light and dark mode.
 
-Records an example history in a new home directory, shows it in the server-mode build of
-saferm-app in a browser, and saves each capture with a frame around it.
+Create an example history in a new test home and save three framed images per color
+scheme. They show the Operations page, a pending move with its details open, and
+three deletes that can be restored, were denied, or have already been restored.
 
-Needs what scripts/desktop-checks.py needs, and its two binaries: the app built with
-`go build -tags server ./cmd/saferm-app` after the frontend is built, and the saferm command.
-Run it with the Python of the virtual environment that `wails3 task test:desktop` prepares.
-Pass the repository's images directory as the output directory to replace the README's images.
+Use the server-mode app, CLI, and Python environment prepared by `wails3 task test:desktop`.
+Select the repository's images directory as the output to replace the published screenshots.
 
 Usage: readme-images.py <server-mode saferm-app> <saferm> <new work directory> <output directory>
 """
@@ -19,62 +16,75 @@ import sys
 
 from playwright.sync_api import expect, sync_playwright
 
+# Desktop test tools used to prepare and photograph the example history.
+# - desktop_spec locates the desktop checks beside this script.
+# - desktop_checks provides the test home, browser, and history controls.
 desktop_spec = importlib.util.spec_from_file_location('desktop_checks', Path(__file__).with_name('desktop-checks.py'))
 desktop_checks = importlib.util.module_from_spec(desktop_spec)
 desktop_spec.loader.exec_module(desktop_checks)
 
+# Screenshot settings for the operations list and its detail views.
+# - WINDOW_WIDTH and WINDOW_HEIGHT set the full-window capture size in CSS pixels.
+# - TALL_WINDOW_HEIGHT leaves room for the records used in close-ups.
+# - CAPTURE_SCALE sets the number of image pixels per CSS pixel.
+# - RESTING_POINTER places the pointer clear of the history controls.
+# - FRAME_EDGES gives the border color for each color scheme.
 WINDOW_WIDTH = 980
-WINDOW_HEIGHT = 690
-# The closer views are cut from a taller window, in which every row is in view.
+WINDOW_HEIGHT = 710
 TALL_WINDOW_HEIGHT = 1100
-# Captures are taken at twice the size at which the README shows them.
 CAPTURE_SCALE = 2
-# A point of the window over no row and no control, where the pointer rests during a capture.
 RESTING_POINTER = (700, 5)
 FRAME_EDGES = {'light': 'rgba(27, 38, 55, 0.16)', 'dark': 'rgba(255, 255, 255, 0.16)'}
 
 
 def record_example_history(example_home):
-    """Record the history that the images show. Returns the pending move, whose details one image
-    shows, and the first and the last of the three rows that another image shows."""
+    """Create the example files and operation history in the supplied test home.
+
+    Return the original records for the pending move, the delete still available
+    to restore, and the delete restored while preparing the history, in that order.
+    """
     # The example projects sit under one folder with a very long name, so that the list drops
     # that folder and everything before it from the paths.
     projects = example_home.directory / ('example-projects-' + 'kept-out-of-view-' * 7 + 'by-the-list')
 
     def make_file(relative_path):
+        """Create a sample file and any missing parent directories under the projects directory, then
+        return its path as text."""
         file_path = projects / relative_path
         file_path.parent.mkdir(parents=True, exist_ok=True)
         file_path.write_text('example\n')
         return str(file_path)
 
     example_home.configure(['*.sql'])
-    example_home.run_saferm('delete', make_file('ledger-api/notes.txt'), 'Scratch notes from the first import')
-    restored_delete = example_home.run_saferm('delete', make_file('storefront-web/public/old-logo.svg'), 'Replaced by the new logo', '--requester', 'Claude Code')
+    example_home.run_saferm('delete', make_file('api/notes.txt'), 'Scratch notes from the first import')
+    restored_delete = example_home.run_saferm('delete', make_file('shop/public/old-logo.svg'), 'Replaced by the new logo', '--requester', 'Claude Code')
     example_home.run_saferm('restore', str(restored_delete['id']))
-    denied_delete = example_home.run_saferm('delete', make_file('ledger-api/migrations/0007_draft.sql'), 'Draft migration superseded by 0008',
+    denied_delete = example_home.run_saferm('delete', make_file('api/migrations/0007_draft.sql'), 'Draft migration superseded by 0008',
                                             '--requester', 'Codex', exit_code=1)
     example_home.run_saferm('dispose', str(denied_delete['id']), 'deny')
     example_home.configure([])
-    restorable_delete = example_home.run_saferm('delete', make_file('ledger-api/tmp/import-2026-10.csv'),
-                                                'Imported into the ledger, so the copy is no longer needed', '--requester', 'Claude Code')
-    (projects / 'storefront-web' / 'src' / 'checkout').mkdir(parents=True)
-    example_home.run_saferm('move', make_file('storefront-web/src/cart.ts'), str(projects / 'storefront-web' / 'src' / 'checkout' / 'cart.ts'),
-                            'Group the cart module with the checkout code', '--requester', 'Claude Code')
-    for folder_path, reason in (('ledger-api/dist', 'Remove build output before the release build'),
-                                ('storefront-web/coverage', 'Remove generated coverage report before committing'),
-                                ('storefront-web/.next', 'Clear a stale Next.js build cache')):
+    restorable_delete = example_home.run_saferm('delete', make_file('api/tmp/import-2026-10.csv'),
+                                                'Already imported into the ledger', '--requester', 'Claude Code')
+    (projects / 'shop' / 'src' / 'checkout').mkdir(parents=True)
+    example_home.run_saferm('move', make_file('shop/src/cart.ts'), str(projects / 'shop' / 'src' / 'checkout' / 'cart.ts'),
+                            'Group the cart module with checkout', '--requester', 'Claude Code')
+    for folder_path, reason in (('api/dist', 'Clear build output before the release'),
+                                ('shop/coverage', 'Remove the generated coverage report'),
+                                ('shop/.next', 'Clear a stale Next.js build cache')):
         make_file(folder_path + '/generated.txt')
         example_home.run_saferm('delete', str(projects / folder_path), reason, '--requester', 'Codex')
     example_home.configure(['.env*'])
-    example_home.run_saferm('delete', make_file('storefront-web/.env.production'), 'Production values now come from the hosting dashboard',
+    example_home.run_saferm('delete', make_file('shop/.env.production'), 'Values now come from the hosting dashboard',
                             '--requester', 'Codex', exit_code=1)
-    pending_move = example_home.run_saferm('move', make_file('ledger-api/.env'), str(projects / 'ledger-api' / '.env.example'),
-                                           'Turn the local env file into a template for new contributors', '--requester', 'Claude Code', exit_code=1)
+    pending_move = example_home.run_saferm('move', make_file('api/.env'), str(projects / 'api' / '.env.example'),
+                                           'Make a template from the local env file', '--requester', 'Claude Code', exit_code=1)
     return pending_move, restorable_delete, restored_delete
 
 
 def capture_views(desktop, example_home, pending_move, first_shown_delete, last_shown_delete, capture_directory, color_scheme):
-    """Save the three views of the app in one color scheme and return the files."""
+    """Capture the operations list, pending move details, and selected delete records in the supplied
+    color scheme. Save the three PNG files to the capture directory and return their paths in that
+    order."""
     labels = desktop.labels
     browser_page = desktop.browser.new_page(viewport={'width': WINDOW_WIDTH, 'height': WINDOW_HEIGHT}, color_scheme=color_scheme, device_scale_factor=CAPTURE_SCALE)
     example_home.pages.append(browser_page)
@@ -82,17 +92,20 @@ def capture_views(desktop, example_home, pending_move, first_shown_delete, last_
     expect(browser_page.get_by_role('button', name=labels['refresh'], exact=True)).to_be_visible()
 
     def settle():
-        """Move the pointer off the list and wait until transitions have ended."""
+        """Move the pointer off the list and pause before capturing the page."""
         browser_page.mouse.move(*RESTING_POINTER)
         browser_page.wait_for_timeout(900)
 
     def capture(view_name, clip=None):
+        """Save the current view as a PNG in the capture directory, cropping to the supplied rectangle
+        when present, and return the file path."""
         capture_file = capture_directory / ('app-' + view_name + '-' + color_scheme + '.png')
         browser_page.screenshot(path=str(capture_file), clip=clip)
         return capture_file
 
     def clip_rows(top_box, bottom_row):
-        """The part of the list from the top of one box to the bottom of a row, at the list's width."""
+        """Return a clipping rectangle spanning the list width from the supplied top edge to the
+        bottom of the final row."""
         bottom_box = bottom_row.bounding_box()
         return {'x': list_box['x'], 'y': top_box['y'], 'width': list_box['width'], 'height': bottom_box['y'] + bottom_box['height'] - top_box['y']}
 
@@ -118,8 +131,11 @@ def capture_views(desktop, example_home, pending_move, first_shown_delete, last_
 
 
 def frame_capture(desktop, capture_file, color_scheme, output_directory):
-    """Save the capture into the output directory with rounded corners, an edge, and a shadow,
-    so that it stands off the README's page in either color scheme."""
+    """Frame the source PNG in the supplied color scheme.
+
+    - Write an HTML file beside the source image and open it in the browser.
+    - Save the framed PNG under its original name in the output directory.
+    """
     framing_file = capture_file.with_suffix('.html')
     framing_file.write_text(
         '<body style="margin:0;background:transparent"><div id="frame" style="display:inline-block;padding:14px 18px 22px">'

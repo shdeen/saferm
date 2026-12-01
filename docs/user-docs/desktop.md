@@ -8,7 +8,7 @@ Only one copy of the app runs at a time; opening it again brings its window to t
 
 ## Sidebar
 
-The sidebar begins with **New operation**. Select it to show **Delete…** and **Move…** beneath it. They hide again when you choose one, select **New operation** once more, press Escape, or click elsewhere. Below it are **Operations**, **History cleanup**, **Help**, a switch between dark and light mode, and **Settings**. In a narrow window the sidebar shows the symbols alone. The app follows the system appearance until you pick a mode, then remembers your choice.
+The sidebar begins with **New operation**. Select it to show **Delete…** and **Move…** beneath it. They hide again when you choose one, select **New operation** once more, press Escape, or click elsewhere. Below it are **Operations**, **History cleanup**, **Help**, a switch between dark and light mode, and **Settings**. In a narrow window, the sidebar shows the symbols alone. The app follows the system appearance until you pick a mode, then remembers your choice.
 
 Many controls in the app are symbols. Each shows its name when you point at it or move keyboard focus to it.
 
@@ -35,11 +35,11 @@ Completed and failed deletes have checkboxes. While rows are checked, **Permanen
 
 ## Action details
 
-**View details** on a row shows whichever of these the action has: the review rule that requires approval, the blocker that a move waits for, the description, the recorded errors, the decision, the last operation, and the time of the resolution. An action marked in progress shows a warning, and a delete in that state also shows its recorded trash directory and trash item ID; see [Interrupted or ambiguous operations](troubleshooting.md#interrupted-or-ambiguous-operations). A row whose action has none of these has no **View details**.
+**View details** on a row shows whichever of these the action has: the review rule that requires approval, a move's blocker, the description, the recorded errors, the decision, the last operation, and the time of the resolution. An action marked in progress shows a warning, and a delete in that state also shows its recorded trash directory and trash item ID; see [Interrupted or ambiguous operations](troubleshooting.md#interrupted-or-ambiguous-operations). A row whose action has none of these has no **View details**.
 
 ## Create a delete or move
 
-**New operation** in the sidebar opens to show **Delete…** and **Move…**. Each opens its own form. Enter the source path and a reason, and for a move the destination path. You can type each path, or pick it with **Choose file** or **Choose folder**. The pickers show hidden files. To move an item to a path that doesn't exist yet, type the path. **Cancel** closes the form and records nothing.
+**New operation** in the sidebar opens to show **Delete…** and **Move…**. Each opens its own form. Enter the source path and a reason. For a move, also enter the destination path. You can type each path, or pick it with **Choose file** or **Choose folder**. The pickers show hidden files. To move an item to a path that doesn't exist yet, type the path. **Cancel** closes the form and records nothing.
 
 The app records the action with the requester `GUI` and no description. A file moved to an existing folder goes into that folder under its own name.
 
@@ -86,9 +86,9 @@ The Settings page edits `~/.saferm/config.toml` and saves each change automatica
 - **CLI text list limit** is the `list-limit` setting: the most actions that `saferm list` shows as text. It accepts a whole number, 0 or more, and 0 shows every action.
 - **Don’t send notification for CLI actions** is the `cli-no-notify` setting. When it is checked, a pending request made with the `saferm` command produces no notification.
 - When the file sets a trash directory, retention period, list limit, or notification setting that SafeRM can't use, the page shows the built-in value in that field and an error below it that names the value from the file. The next save writes the values shown. See [Missing and unusable values](configuration.md#missing-and-unusable-values).
-- **Paths requiring review** has one row per rule. **Add** adds a row, and **Remove** removes the row that you last selected. The app doesn't save a malformed rule: the row keeps your text and is marked once you leave it, and the file keeps the rule that the row last saved. A malformed rule that the file already holds is marked when the page opens. See [Review rules](review-rules.md).
+- **Paths requiring review** has one row per rule. **Add** adds a row, and **Remove** removes the row that you last selected. The app doesn't save a malformed rule: the row keeps your text and is marked once you leave it, and the file keeps the rule that the row last saved. When the page opens, it marks any malformed rule that is already in the file. See [Review rules](review-rules.md).
 - **Reset to defaults** replaces the settings with the built-in values, after confirmation when a file exists. It works even when the current file can't be read, so it can repair a broken file.
-- If a change can't be saved, the app shows the error, also when you have already left the Settings page.
+- If a change can't be saved, the app shows the error, even when you have already left the Settings page.
 
 ## Help and version
 
@@ -96,4 +96,4 @@ The **Help** page shows the version of the app, which is the version that `safer
 
 On macOS, **About SafeRM** shows the same version, and **Help → Learn More** in the menu bar opens the documentation.
 
-Revised 2026-11-28
+Revised 2026-11-29

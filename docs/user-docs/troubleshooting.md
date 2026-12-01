@@ -63,7 +63,7 @@ The action that you tried to restore hasn't been decided, so nothing has moved. 
 
 ### An action can't be restored, purged, or decided
 
-The action's type or status doesn't allow it. Restore takes a completed or failed delete or move. Purge takes a completed or failed delete. `dispose` takes a pending action. An action marked in progress allows none of them.
+The action's type or status doesn't allow it. You can restore a completed or failed delete or move, purge a completed or failed delete, and decide a pending action. An action marked in progress allows none of them.
 
 ### An action's ID isn't found
 
@@ -103,4 +103,4 @@ See [If notifications don't appear](notifications.md#if-notifications-dont-appea
 
 Several `saferm` commands can run at once, alongside the desktop app. If another process changed the action first, SafeRM refuses the operation. Reread the action before you decide what to do.
 
-Revised 2026-11-28
+Revised 2026-11-29
