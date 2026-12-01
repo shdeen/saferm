@@ -5,10 +5,8 @@ import (
 	"strings"
 )
 
-// Unescape returns the diagnostic with every value that it quotes in Go syntax
-// shown as the value itself, between quotation marks. A quoted path therefore
-// shows each of its backslashes once. Text outside quoted values, including a
-// quotation mark that is never closed, is returned unchanged.
+// Unescape decodes valid double-quoted Go strings in a diagnostic and keeps
+// their surrounding quotation marks. It copies the remaining text verbatim.
 func Unescape(diagnostic string) string {
 	var unescaped strings.Builder
 

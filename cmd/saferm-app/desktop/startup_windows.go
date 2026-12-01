@@ -10,9 +10,10 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-// registerNotifier adds SafeRM Notify to the current user's Run registry key
-// and starts SafeRM Notify. It does nothing when the registry value already
-// exists.
+// registerNotifier sets up the supplied notifier executable unless its Run registry
+// value already exists.
+//   - Writes the executable path in the current user’s Run key.
+//   - Starts the notifier in a new process group and waits for it in the background.
 func registerNotifier(notifierPath string) error {
 	key, _, err := registry.CreateKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Run`, registry.SET_VALUE|registry.QUERY_VALUE)
 	if err != nil {

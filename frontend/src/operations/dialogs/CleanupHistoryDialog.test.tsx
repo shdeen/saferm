@@ -7,7 +7,7 @@ import { appstrings } from '../../shared/text';
 
 afterEach(cleanup);
 
-// Permanent: history cleanup exposes the existing orphan option without purging files.
+// Permanent: selecting orphan cleanup includes that option in the submitted cleanup request.
 it('submits the selected orphan cleanup option', async function cleanupOrphans() {
   const submitRequest = vi.fn();
   const user = userEvent.setup();

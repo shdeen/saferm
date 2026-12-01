@@ -9,9 +9,9 @@ import (
 	"syscall"
 )
 
-// inspectEntry returns the identity and the file information of the directory
-// entry at the path, both read by one inspection that does not follow a
-// symbolic link. The identity is the entry's device number and inode number.
+// inspectEntry inspects the path without following its final symbolic link. It
+// returns the device and inode numbers as the item’s identity, together with
+// its metadata.
 //
 //nolint:wrapcheck // ObserveItem adds the path and the inspection sentinel.
 func inspectEntry(path string) (identity string, entryInfo os.FileInfo, resultErr error) {

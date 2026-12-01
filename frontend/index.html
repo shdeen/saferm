@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>SafeRM</title>
     <script>
-      // Applies the stored or operating system color scheme before the first paint.
+      /** Applies the saved color scheme before paint or uses the system preference if none is set. */
       (function applyInitialColorScheme() {
         var storedColorScheme = window.localStorage.getItem('mantine-color-scheme-value');
         var systemColorScheme = window.matchMedia('(prefers-color-scheme: dark)').matches

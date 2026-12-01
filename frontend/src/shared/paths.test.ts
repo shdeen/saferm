@@ -181,7 +181,10 @@ describe('Names that two paths share', function sharedNameTests() {
 });
 
 describe('Path forms of unusual paths', function unusualPathTests() {
-  /** Checks what every list of forms must satisfy, whatever the path is. */
+  /**
+   * Checks that the first form preserves the path and each shorter form keeps the expected
+   * root prefix, parent, and name.
+   */
   function expectSoundForms(path: string, keepsRoot: boolean) {
     const pathForms = listPathForms(path, keepsRoot);
     const wholeForm = pathForms[0];
@@ -223,6 +226,7 @@ describe('Path forms of unusual paths', function unusualPathTests() {
     const pathRoots = ['/', '', 'C:\\', 'd:/', '\\\\server\\share\\', '\\\\?\\C:\\'];
     const nameCharacters = 'ab.- _é…\\Z9';
     let generatorState = 20261128;
+    /** Advances the test generator and returns the next number below the supplied limit. */
     function nextNumber(below: number) {
       generatorState = (generatorState * 1103515245 + 12345) % 2147483648;
       return generatorState % below;

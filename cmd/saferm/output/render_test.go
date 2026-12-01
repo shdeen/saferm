@@ -44,9 +44,10 @@ import (
 // Test layer: Coverage.
 // Test kind: Permanent.
 // What is under test:
-// View includes full action information; list includes source, status, and the
-// short local creation time; config exposes unset values and notices use their
-// catalog text.
+// View, list, and delete output include the source and pending status. View also
+// includes the reason, requester, description, trash ID and path, and review rule.
+// List includes the short local creation time. Empty settings show the unset marker,
+// and a missing-input failure displays its catalog message.
 func TestTextResults(t *testing.T) {
 	action := store.Action{ID: 42, Type: saferm.Delete, Status: store.Pending, Source: "/source/item", TrashID: "identity", TrashPath: "/historical/trash", Reason: "reason text", Requester: "requester text", Description: "description text", ReviewRule: "**/item", CreatedAt: time.Now().UTC(), InProgress: true}
 	for _, command := range []string{saferm.View, saferm.List, saferm.Delete} {
@@ -343,17 +344,11 @@ func TestActionResults(t *testing.T) {
 // Test layer: Coverage.
 // Test kind: Permanent.
 // What is under test:
-// A list of a move and a pending delete is a line of the seven catalog
-// headings followed by one line for each action, in the order given, and
-// nothing else. Read by the terminal columns where the headings begin, the
-// line of an action holds exactly the action's ID, its creation time in the
-// catalog's short local form, the catalog code of its type, the name of its
-// status, its requester, its reason, and its paths. The move's paths are its
-// source, the catalog arrow, and its destination, and the delete's path is
-// its source. The move's requester and reason are of wide characters, and the
-// values after them still begin under their headings. The delete has no
-// requester and shows the unset marker. A list without actions is one line of
-// text that holds no heading.
+// The seven catalog headings align with the action ID, short local creation time,
+// type code, status, requester, reason, and paths. The move precedes the delete and
+// shows both paths separated by the catalog arrow. The delete shows only its source
+// and the unset requester marker. Wide characters preserve the alignment. An empty
+// list occupies one line without the reason heading.
 func TestListRows(t *testing.T) {
 	created := time.Date(2026, time.March, 9, 14, 5, 0, 0, time.UTC)
 	moved := store.Action{ID: 47, Type: saferm.Move, Status: store.Completed, Source: filepath.FromSlash("/home/ann/draft.txt"), Destination: filepath.FromSlash("/home/ann/kept/draft.txt"), Reason: "整理 草稿", Requester: "代理 一号", CreatedAt: created}
@@ -390,24 +385,13 @@ func TestListRows(t *testing.T) {
 // Test layer: Coverage.
 // Test kind: Permanent.
 // What is under test:
-// A list of three deletes and five moves has one line for each action. The
-// first delete has a path of more than 150 characters and a reason and a
-// requester of more than 60 words. Its path is shown as its leading folder,
-// the catalog ellipsis, and an end of the path that holds its parent and its
-// name, and its reason and requester are each a beginning of their text and
-// the ellipsis. The first move has two such paths and shows each with
-// folders left out of its middle and with its entire name. Its reason holds a
-// line break and a tab, and is on the line of the move with one space in
-// place of each. The second delete lies in a parent whose name alone is too
-// long, and its path is shown as its leading folder, the ellipsis, and its
-// name. The second and the third move have a name of 44 characters at one
-// end and a short name at the other, and each shows both names whole. The
-// third delete has a name of more than 200 characters, and its path is shown
-// as a beginning of the name, the ellipsis, and an end of the name. The
-// fourth move has two such names and shows each of them in that way. The
-// fifth move has a short source and a destination with such a name: its
-// source is shown as its name, and its destination as a beginning of the
-// name, the ellipsis, and an end of the name.
+// An action occupies one row even if its reason contains tabs or newlines. Long
+// reasons and requesters retain their prefixes and end with an ellipsis. Long paths
+// omit intermediate directories, retaining the leading directory and parent when they
+// fit. A long parent may be omitted entirely. Both filenames of a move remain whole
+// when they fit together. A name that is too long retains its beginning and end
+// around an ellipsis, including beside another shortened name or a short complete
+// name.
 func TestListShortening(t *testing.T) {
 	separator, arrow, ellipsis := string(filepath.Separator), " "+appstrings.Text("list.to")+" ", appstrings.Text("list.ellipsis")
 	leadingFolder := filepath.FromSlash("/Users/")
@@ -489,13 +473,10 @@ func TestListShortening(t *testing.T) {
 // Test layer: Coverage.
 // Test kind: Permanent.
 // What is under test:
-// A delete whose path takes exactly 80 columns shows the path whole, and one
-// whose path takes 81 shows a shortened path of at most 80. A move whose
-// source, catalog arrow, and destination take exactly 80 columns shows both
-// paths whole, and one that takes 81 shows paths of at most 80 together with
-// the arrow. A reason and a requester of exactly 40 characters are shown
-// whole, and ones of 41 are cut to exactly 40 columns that end with the
-// catalog ellipsis.
+// Delete paths and paired move paths including their arrow fit in 80 terminal
+// columns. Paths exactly 80 columns wide remain whole, while an 81-column path
+// shortens. Each 40-column reason or requester remains whole, while a 41-column value
+// ends in the catalog ellipsis and occupies exactly 40 columns.
 func TestListRoom(t *testing.T) {
 	arrow := " " + appstrings.Text("list.to") + " "
 	directory, shortSource := filepath.FromSlash("/Users/reader/reports/"), filepath.FromSlash("/tmp/a.png")
@@ -554,12 +535,9 @@ func TestListRoom(t *testing.T) {
 // Test layer: Coverage.
 // Test kind: Permanent.
 // What is under test:
-// The text of a completed delete that has no ID, as returned when its record
-// could not be saved, shows the source, the trash item, and the recorded trash
-// directory. The text of the same delete once saved shows its ID, and the
-// unsaved text is not that text with an ID of zero in the ID's place. As JSON,
-// the unsaved delete and the saved delete each decode to exactly the action
-// that was rendered, alone and inside a result.
+// The unsaved delete displays its source, trash ID, and trash directory without a
+// zero-ID heading. The saved delete displays its assigned ID. In view, list, and move
+// result formats, each tested JSON action decodes to the original record.
 func TestUnrecordedResult(t *testing.T) {
 	unrecorded := store.Action{Type: saferm.Delete, Status: store.Completed, Source: "/home/reader/occupant", TrashID: "kept-item", TrashPath: "/home/reader/.saferm/trash"}
 	recorded := unrecorded
@@ -641,12 +619,9 @@ func TestFailureText(t *testing.T) {
 // Test layer: Coverage.
 // Test kind: Permanent.
 // What is under test:
-// A failed delete whose recorded failure quotes a Windows path in escaped
-// form, as SafeRM records it, shows that path with single backslashes in the
-// text of view, and the failure field of its JSON decodes to the same text,
-// from view and from list. One path holds letters after its backslashes that
-// would stand for a tab and a line break in escaped text. The action that was
-// rendered still holds its recorded text.
+// In view text and in decoded view and list JSON, quoted Windows paths retain their
+// literal backslashes, including sequences that resemble tab and newline escapes.
+// Rendering leaves the recorded failure intact.
 func TestRecordedFailures(t *testing.T) {
 	for _, windowsPath := range []string{`C:\Users\A Reader\notes.txt`, `C:\temp\new.txt`} {
 		recordedFailure := fmt.Errorf("%q: %w", windowsPath, errs.ErrFileTransfer).Error()
@@ -687,15 +662,10 @@ func TestRecordedFailures(t *testing.T) {
 // Test layer: Coverage.
 // Test kind: Permanent.
 // What is under test:
-// The transfer check of a missing file fails with an operating system error
-// that names the file's path after the check has quoted it. The written
-// failure holds the path once, between quotation marks, then the inspection
-// error, then the system's reason. Joined with a failure to record a change
-// that already happened and with the same operating system error under a
-// cause that quotes no path, in either order, the diagnostic holds one line
-// for each cause: the shortened failure, the recording failure whole, and the
-// unquoted system error whole, with its path. The JSON diagnostic decodes to
-// the same text.
+// Text and decoded JSON quote the inspected path once and preserve the inspection and
+// system reasons. Joining the error with a database error in either order preserves
+// the cause order and one diagnostic per line. A system error whose path was never
+// quoted retains the complete path.
 func TestRepeatedPaths(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing file.txt")
 
@@ -741,11 +711,10 @@ func TestRepeatedPaths(t *testing.T) {
 	}
 }
 
-// listRows returns the cells of each line of a text list after its line of
-// headings. A cell is the text that a line holds from the terminal column
-// where its catalog heading begins to the column where the next heading
-// begins, without the spaces after it. The column of a character is the
-// width of the text before it, in which a wide character takes two columns.
+// listRows returns the displayed cells for each action using the terminal column
+// positions of the catalog headings. It trims trailing spaces and stops the test if any
+// heading is missing.
+// Test class: Core: Helper.
 func listRows(t *testing.T, listText string) [][]string {
 	t.Helper()
 
@@ -787,11 +756,8 @@ func listRows(t *testing.T, listText string) [][]string {
 	return listedRows
 }
 
-// isStrippedPath reports whether the shown text is the path with folders left
-// out of its middle: shorter than the path, and made of a beginning of the
-// path that is empty or ends with a separator, the catalog ellipsis, and an
-// end of the path that begins with a separator and holds the path's entire
-// name.
+// isStrippedPath reports whether the displayed path replaces whole directories with an
+// ellipsis while preserving the full filename.
 func isStrippedPath(t *testing.T, shown, path string) bool {
 	t.Helper()
 
@@ -809,9 +775,8 @@ func isStrippedPath(t *testing.T, shown, path string) bool {
 	return false
 }
 
-// isCutName reports whether the shown text is the name with its middle left
-// out: shorter than the name, and made of a beginning of the name, the
-// catalog ellipsis, and an end of the name, neither of them empty.
+// isCutName reports whether the displayed filename is shorter and contains a matching
+// prefix and suffix separated by an ellipsis.
 func isCutName(t *testing.T, shown, name string) bool {
 	t.Helper()
 
@@ -824,9 +789,8 @@ func isCutName(t *testing.T, shown, name string) bool {
 	return false
 }
 
-// ellipsisParts returns, for each place where the shown text holds the
-// catalog ellipsis, the text before that place and the text after it. A text
-// with dots beside its ellipsis has more than one such place.
+// ellipsisParts returns the prefix and suffix at every occurrence of the catalog
+// ellipsis, including overlapping occurrences.
 func ellipsisParts(t *testing.T, shown string) [][2]string {
 	t.Helper()
 
@@ -854,9 +818,8 @@ func assertShortenedWords(t *testing.T, shown, words string) {
 	}
 }
 
-// extractAction returns the JSON of the single action that a rendered result
-// holds: the result itself, the only element of an array, or the only element
-// of its actions list.
+// extractAction returns the sole action from a JSON array or an object containing an
+// actions array. Otherwise it returns the original JSON.
 func extractAction(t *testing.T, renderedJSON []byte) []byte {
 	t.Helper()
 

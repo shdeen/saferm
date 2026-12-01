@@ -26,13 +26,11 @@ import (
 // Test layer: Hardening/adversarial.
 // Test kind: Permanent.
 // What is under test:
-// Approve on a move that was denied elsewhere returns an activation with the
-// move's ID, no decision, and a diagnostic that says the action is not
-// eligible. Approve on an occupying delete whose waiting move lost its source
-// returns an activation with the delete's ID, a diagnostic that reports the
-// failed inspection, and a result that holds the completed delete and the
-// pending move; the occupant is in trash. Both activations open the GUI, and
-// both diagnostics are appended to the log after the line that it held.
+// Approval after denial returns the action ID and ErrActionResolved diagnostic for
+// display, without a decision to repeat. If the moving source is missing, approving
+// the blocker returns ErrFileInspect with the completed delete and pending move, and
+// the occupant remains in trash. Each error appears in the log after its previous
+// contents.
 func TestFailedNotification(t *testing.T) {
 	for _, change := range []string{"resolved", "missing_source"} {
 		t.Run(change, func(t *testing.T) {

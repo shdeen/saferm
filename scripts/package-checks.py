@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Permanent checks: preparing signing inputs creates no installers; packaging reuses binaries.
+"""Run the permanent checks for signing preparation and reuse of compiled binaries.
 
-Pass a directory containing real native build outputs. All mutations stay in a new
-work directory. The checks exercise the same Task targets used by hosted builds.
+Supply the native build directory and a new work directory. The checks verify
+that preparation produces no installers and that packaging preserves each executable.
 """
 import argparse
 import hashlib
@@ -14,6 +14,12 @@ import zipfile
 
 
 def check_packaging(binary_directory, work_directory):
+    """Check the host packaging tasks using copies of the supplied executables.
+
+    The tasks write to a new work directory. Verify the expected archives and
+    installers, compare the executable checksums before and after packaging, and
+    print a confirmation on success.
+    """
     operating_system = platform.system().lower()
     architecture = {'arm64': 'arm64', 'aarch64': 'arm64', 'x86_64': 'amd64', 'amd64': 'amd64'}[platform.machine().lower()]
     executable_extension = '.exe' if operating_system == 'windows' else ''

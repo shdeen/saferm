@@ -6,15 +6,21 @@ import { OperationPaths } from './OperationPaths';
 import { theme } from '../app/theme';
 import { appstrings } from '../shared/text';
 
-/** Pixels that the stand-in text measurement gives each character. */
+/** Sets the width in pixels assigned to each UTF-16 code unit by the test measurement. */
 const characterWidth = 8;
 
-type ObservedSize = { target: Element; report: ResizeObserverCallback };
+/** Pairs an observed element with the callback that receives its simulated size. */
+type ObservedSize = {
+  /** Holds the element whose width the test sets. */
+  target: Element;
+  /** Holds the observer callback that the test calls with this element's simulated width. */
+  report: ResizeObserverCallback;
+};
 
-/** The elements whose size the rendered component observes, with the function that reports a size to it. */
+/** Contains the elements and callbacks registered for simulated resize notifications. */
 let observedSizes: ObservedSize[] = [];
 
-/** Gives every observed element the width, as a layout of that width does. */
+/** Sets the width of each observed element in pixels and delivers its resize notification. */
 function layOut(lineWidth: number) {
   act(function reportWidth() {
     for (const { target, report } of observedSizes) {
@@ -33,6 +39,7 @@ function layOut(lineWidth: number) {
   });
 }
 
+/** Renders the supplied source and optional destination paths and returns the render result. */
 function renderPaths(source: string, destination?: string) {
   return render(
     <MantineProvider env="test" theme={theme}>
@@ -41,19 +48,26 @@ function renderPaths(source: string, destination?: string) {
   );
 }
 
+/** Installs simulated resize observations and fixed-width text measurements for this test. */
 beforeEach(function prepareLayout() {
   observedSizes = [];
   vi.stubGlobal(
     'ResizeObserver',
+    /** Registers elements to receive widths supplied by the layout test. */
     class ReportingResizeObserver {
+      /** Holds the callback supplied when the test observer was created. */
       report: ResizeObserverCallback;
+      /** Stores the resize callback for subsequently observed elements. */
       constructor(report: ResizeObserverCallback) {
         this.report = report;
       }
+      /** Adds the supplied element and its resize callback to the simulated layout. */
       observe(target: Element) {
         observedSizes.push({ target, report: this.report });
       }
+      /** Accepts an unobserve call without changing the simulated layout. */
       unobserve() {}
+      /** Accepts a disconnect call without changing the simulated layout. */
       disconnect() {}
     },
   );
@@ -65,6 +79,7 @@ beforeEach(function prepareLayout() {
   } as unknown as CanvasRenderingContext2D);
 });
 
+/** Unmounts the path display and restores the original layout APIs. */
 afterEach(function restoreLayout() {
   cleanup();
   vi.unstubAllGlobals();

@@ -1,9 +1,8 @@
 import { ActionIcon, Tooltip, type ActionIconProps, type ElementProps } from '@mantine/core';
 
 /**
- * Shows a control as an icon button. The control name is the button's accessible name.
- * The pointer and keyboard focus show that name in a tooltip, or the shorter tooltip
- * text when one is given.
+ * Renders an icon button with the supplied accessible name. Its tooltip uses the same name
+ * unless separate tooltip text is supplied.
  */
 export function IconControl({
   controlName,
@@ -12,7 +11,7 @@ export function IconControl({
 }: ActionIconProps &
   ElementProps<'button', keyof ActionIconProps> & {
     controlName: string;
-    /** The tooltip of a control whose name says more than the tooltip needs to. */
+    /** Supplies alternate text for the tooltip. */
     tooltipText?: string;
   }) {
   return (

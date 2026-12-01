@@ -46,9 +46,9 @@
 //     directories. A set that lists one character, such as [*], matches exactly
 //     that character on every system. Every other character matches itself.
 //
-// A character means the same thing wherever it stands in a pattern. Every
-// name that holds a *, ?, [, {, or \ is compared by the matching library
-// exactly as written.
+// Pattern syntax applies in directory names as well as in the final name.
+// A directory name that contains a pattern character is matched as a pattern,
+// even when an escape makes that character literal.
 //
 // A pattern that ends in / matches directories only. A symbolic link that
 // points to a directory counts as one, and so does a link whose target cannot
@@ -98,15 +98,15 @@ import (
 	"github.com/shdeen/saferm/internal/errs"
 )
 
-// Malformed reports whether the pattern is malformed, as the package's pattern
-// rules define it. An empty pattern is not malformed.
+// Malformed reports whether the pattern is invalid after converting path
+// separators and removing a trailing slash. An empty pattern is valid.
 func Malformed(pattern string) bool {
 	return !doublestar.ValidatePattern(strings.TrimSuffix(filepath.ToSlash(pattern), "/"))
 }
 
-// Validate returns ErrRuleMalformed, with a message that names the pattern, for
-// the first malformed pattern in the list. It returns nil when the list holds
-// none.
+// Validate returns nil if all supplied patterns are well formed. Otherwise it
+// returns an error wrapping ErrRuleMalformed that names the first invalid
+// pattern.
 func Validate(patterns []string) error {
 	for _, pattern := range patterns {
 		if Malformed(pattern) {
@@ -117,31 +117,12 @@ func Validate(patterns []string) error {
 	return nil
 }
 
-// Match returns the pattern that makes a delete or move of the source need
-// approval, or an empty pattern when the request needs none. The patterns
-// follow the package's pattern rules.
-//   - source: the absolute path of the request's source, with the symbolic
-//     links of its parent directories resolved
-//   - isDirectory: whether the source is a directory itself, not a link to one
-//   - home: the home directory, whose symbolic links Match resolves
-//
-// Match reports one pattern, chosen by list order:
-//   - the first pattern in the list that protects the source;
-//   - when none protects the source and the source is a directory, the first
-//     pattern in the list that protects an item inside it.
-//
-// Match reads inside the source only when no pattern protects the source, and
-// only directories that some pattern could protect an item inside. A name
-// pattern always could. A path pattern could only when its fixed part is that
-// directory, is inside it, or is above it. Match does not follow the symbolic
-// links inside the source: it judges each link as an item under its own name
-// and path.
-//
-// When no item that Match can see is protected and it could not read a
-// directory, it returns the first pattern in the list that could protect an
-// item inside an unreadable directory, together with every unreadable
-// directory. In every other case, unreadableDirectories is nil. With no
-// patterns, Match reads nothing.
+// Match returns the first configured pattern that protects the resolved source
+// path or an ancestor. If none does and the source is a directory, it searches
+// descendants for the earliest matching pattern without following symbolic
+// links. If inspection finds no match, it returns the first rule that could
+// apply inside an unreadable directory together with the paths it could not
+// inspect, or an empty pattern if no such rule exists.
 func Match(patterns []string, source string, isDirectory bool, home string) (pattern string, unreadableDirectories []string) {
 	volume, sourceNames := splitPath(source)
 	matcher := requestMatcher{rules: parseRules(patterns, resolveLinks(home), volume), volume: volume, ignoresCase: make(map[string]bool), source: source}

@@ -10,13 +10,10 @@ import logoForLightScheme from '../assets/saferm-logo-horizontal-light.svg';
 import { operationIcons, type OperationType } from '../operations/OperationTypeIcon';
 import { appstrings } from '../shared/text';
 
-/** Media query for the window widths at which the stylesheet collapses the sidebar to icons. */
+/** Identifies windows that show only sidebar icons. */
 const collapsedSidebarQuery = '(max-width: 850px)';
 
-/**
- * For each color scheme: the full logo, the bird icon that replaces it in the collapsed
- * sidebar, and the scheme, label, and icon of the control that switches to the opposite scheme.
- */
+/** Provides each color scheme’s logo, compact icon, and controls for switching schemes. */
 const colorSchemes = {
   light: {
     logo: logoForLightScheme,
@@ -35,10 +32,9 @@ const colorSchemes = {
 } as const;
 
 /**
- * Shows the logo, the control that starts a new operation, the section navigation, the
- * command that cleans up history, and the control that switches the color scheme. Every
- * control is its symbol followed by its name. In a window narrow enough to collapse the
- * sidebar to symbols, each control shows its name in a tooltip.
+ * Renders navigation for the current section, commands to start operations or clean up
+ * history, and the color scheme switch. A running request disables the operation and cleanup
+ * commands.
  */
 export function Sidebar({
   section,
@@ -47,10 +43,10 @@ export function Sidebar({
   onCleanup,
   busy,
 }: {
-  /** The section on display: operations, help, or settings. */
+  /** Identifies the current section in the sidebar. */
   section: string;
   onNavigate: (section: string) => void;
-  /** Starts a new operation of the type. */
+  /** Opens the form for the selected operation type. */
   onCreate: (operationType: OperationType) => void;
   onCleanup: () => void;
   busy: boolean;
@@ -123,14 +119,8 @@ export function Sidebar({
 }
 
 /**
- * Shows the control that starts a new operation: a plus on the clay of the logo followed by
- * the control's name, in the layout of the other sidebar controls. It opens in place. The
- * commands for a delete and a move appear in rows beneath it, one frame holds the three,
- * and the plus turns to a cross that closes them again. A chosen command closes the group
- * and opens the form of its type. The group does not stay open on its own: Escape, a
- * gesture of the pointer anywhere else, and keyboard focus leaving the group all close it.
- * Closing moves the controls beneath, so a click or a tap elsewhere closes the group only
- * after it has acted on the control it landed on.
+ * Renders a button that expands the delete and move commands. Choosing a command starts its
+ * operation and closes the group.
  */
 function NewOperationControl({
   isCollapsed,
@@ -139,6 +129,7 @@ function NewOperationControl({
 }: {
   isCollapsed: boolean;
   disabled: boolean;
+  /** Opens the form for the selected operation type. */
   onCreate: (operationType: OperationType) => void;
 }) {
   const [isOpen, { close: closeGroup, toggle: toggleGroup }] = useDisclosure(false);
@@ -147,7 +138,7 @@ function NewOperationControl({
   const wasLastInputKeyboard = useRef(false);
   const commandsID = useId();
 
-  /** Closes the group for a gesture of the pointer that landed outside it. */
+  /** Closes the command group when the pointer event targets an element outside it. */
   function closeForOutsideGesture(gestureEvent: Event) {
     if (!groupFrame.current?.contains(gestureEvent.target as Node)) closeGroup();
   }
@@ -164,7 +155,10 @@ function NewOperationControl({
   useWindowEvent('contextmenu', closeForOutsideGesture);
   useWindowEvent('pointercancel', closeForOutsideGesture);
 
-  /** Closes the group and opens the form of the type. */
+  /**
+   * Focuses the New operation button, closes its command group, and requests the form for the
+   * selected type.
+   */
   function startOperation(operationType: OperationType) {
     // The chosen command is about to be removed, so focus goes to the control that stays. A canceled form returns focus there.
     openingControl.current?.focus();
@@ -225,7 +219,7 @@ function NewOperationControl({
   );
 }
 
-/** Shows the command that starts a new operation of one type, as the type's symbol followed by the command's name. */
+/** Renders the command that starts a delete or move, using its icon and accessible name. */
 function NewOperationCommand({
   operationType,
   commandName,
@@ -255,9 +249,8 @@ function NewOperationCommand({
 }
 
 /**
- * Shows one control of the sidebar as its symbol followed by its name. The collapsed
- * sidebar draws the symbol alone, so there the name is the control's tooltip. The control
- * of the section on display is marked as the current page.
+ * Renders a named sidebar button and marks the current section. In the collapsed sidebar, the
+ * button shows its name in a tooltip.
  */
 function SidebarControl({
   controlName,

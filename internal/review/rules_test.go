@@ -21,7 +21,11 @@ import (
 	"github.com/shdeen/saferm/internal/errs"
 )
 
-// Kinds of item that a fixture creates.
+// Item types created for review pattern tests.
+//   - kindFile: a regular file.
+//   - kindDirectory: a directory.
+//   - kindDirectoryLink: a symbolic link to a directory.
+//   - kindFileLink: a symbolic link to a regular file.
 const (
 	kindFile          = "file"
 	kindDirectory     = "directory"
@@ -332,8 +336,10 @@ func TestMalformedPatterns(t *testing.T) {
 // Test layer: Coverage.
 // Test kind: Permanent.
 // What is under test:
-// Each listed text is reported as malformed or as well formed. A trailing
-// slash does not change the answer, and an empty pattern is well formed.
+// Unclosed or empty sets, an unclosed alternative, and an unmatched closing
+// brace are malformed, including inside a path or before a trailing slash.
+// Empty, root, and home patterns are valid, as are wildcards, complete sets and
+// alternatives, and a brace inside a set.
 func TestMalformedText(t *testing.T) {
 	for pattern, isMalformed := range map[string]bool{
 		"[abc":    true,
@@ -522,8 +528,9 @@ func rootedPattern(root, pattern string) string {
 	return strings.TrimPrefix(rootText, "/") + "/" + pattern
 }
 
-// createItem creates an item of the kind at the path, with its parent
-// directories. A link points to a new item of its own under the fixture root.
+// createItem creates parent directories and the requested file, directory, or
+// symbolic link at the supplied path. For a link, it prepares the target of the
+// requested kind under the fixture root.
 func createItem(t testing.TB, root, path, itemKind string) {
 	t.Helper()
 

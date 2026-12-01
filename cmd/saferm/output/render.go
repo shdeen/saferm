@@ -26,8 +26,8 @@ import (
 //go:embed result.tmpl
 var resultTemplate string
 
-// render writes an operation's result to the writer, either as JSON or through
-// the plain-text template that fits the command and the contents of the result.
+// render writes the command result to the supplied writer as text or JSON and returns
+// any rendering or write error.
 func render(writer io.Writer, asJSON bool, command string, result *saferm.Result) error {
 	if asJSON {
 		return renderJSON(writer, command, result)
@@ -64,15 +64,9 @@ func render(writer io.Writer, asJSON bool, command string, result *saferm.Result
 	return renderTemplate(writer, "summary", result)
 }
 
-// renderJSON writes the result as JSON:
-//   - the settings, for a result that has settings and no notice
-//   - the list of actions, for the list command
-//   - the action, for the view command
-//
-// For every other command it writes the whole result. A delete, move, dispose,
-// restore, or purge result holds its actions in a list, also when it holds one
-// action, with any problems beside them. Every action is written as
-// literalActions returns it.
+// renderJSON writes settings directly when there is no accompanying notice, an action
+// array for list, or a single action for view when exactly one is present. Otherwise it
+// writes the full result. Recorded failures contain their literal quoted values.
 func renderJSON(writer io.Writer, command string, result *saferm.Result) error {
 	if result.Config != nil && result.Notice == "" {
 		return writeJSON(writer, result.Config)
@@ -92,9 +86,8 @@ func renderJSON(writer io.Writer, command string, result *saferm.Result) error {
 	return writeJSON(writer, printedResult)
 }
 
-// literalActions returns a copy of the actions in which each recorded failure
-// shows the paths that it quotes with their own characters. The actions
-// themselves are not changed, and a nil list stays nil.
+// literalActions returns a copy of the actions with quoted values unescaped in failure
+// messages. It returns nil for a nil slice.
 func literalActions(actions []store.Action) []store.Action {
 	if actions == nil {
 		return nil
@@ -164,8 +157,8 @@ func RenderString(document string, data any) (string, error) {
 	return buffer.String(), nil
 }
 
-// displayDate formats a timestamp in local time, in the layout that the
-// catalog holds under the key, or returns the unset marker for the zero time.
+// displayDate formats the timestamp in local time using the layout named by the
+// catalog key. It returns the unset marker for a zero timestamp.
 func displayDate(layoutKey string, timestamp time.Time) string {
 	if timestamp.IsZero() {
 		return appstrings.Text("display.unset")
@@ -174,10 +167,8 @@ func displayDate(layoutKey string, timestamp time.Time) string {
 	return timestamp.Local().Format(appstrings.Text(layoutKey))
 }
 
-// renderList writes the text list of the result's actions. The "list"
-// template gives each line its cells with a tab after every cell but the
-// last, and renderList sets the cells of all lines in columns. It writes
-// nothing when the template fails.
+// renderList writes the action list as aligned text columns. If the template fails, it
+// returns the error before writing to the supplied writer.
 func renderList(writer io.Writer, result *saferm.Result) error {
 	var cells bytes.Buffer
 	if err := renderTemplate(&cells, saferm.List, result); err != nil {
@@ -191,10 +182,8 @@ func renderList(writer io.Writer, result *saferm.Result) error {
 	return nil
 }
 
-// alignColumns returns the lines of the text with their cells set in columns.
-// A tab ends every cell of a line but the last. Each column is as wide, in
-// terminal columns, as its widest cell, with the column gap after it, so a
-// wide character counts as two. The last cell of a line is left as it is.
+// alignColumns returns a table from tab-separated text. It pads each column except the
+// last to the widest cell plus the column gap, using terminal display widths.
 func alignColumns(text string) string {
 	listLines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
 	lineCells, columnCount := make([][]string, 0, len(listLines)), 0
@@ -226,11 +215,9 @@ func alignColumns(text string) string {
 	return aligned.String()
 }
 
-// formatListPaths returns the paths of a listed action, in the room that the
-// list gives them: the source of a delete, and the source of a move, an
-// arrow, and its destination. A delete's source is shortened as shortenPath
-// describes, and the two paths of a move as shortenMove describes. A control
-// character in a path is shown as escapeControls gives it.
+// formatListPaths returns the source of a deletion or both paths of a move separated by
+// an arrow. It escapes control characters and shortens the paths to fit the list
+// column.
 func formatListPaths(action *store.Action) string {
 	if action.Type != saferm.Move {
 		return shortenPath(escapeControls(action.Source), listPathsWidth)
@@ -242,9 +229,8 @@ func formatListPaths(action *store.Action) string {
 	return source + arrow + destination
 }
 
-// escapeControls returns the text with each control character, such as a line
-// break or a tab, as its backslash escape, so that the text stays on one line
-// and takes the room that it appears to take.
+// escapeControls returns the text with each control character represented by its
+// backslash escape.
 func escapeControls(text string) string {
 	var escaped strings.Builder
 
@@ -260,9 +246,9 @@ func escapeControls(text string) string {
 	return escaped.String()
 }
 
-// shortenPath returns the widest form of the path, among those that pathForms
-// gives, that is no wider than the width. When even the name alone is wider,
-// it returns the name with its middle cut out.
+// shortenPath returns the widest available path form that fits the given display width.
+// If even the filename is too wide, it replaces the middle of the name with an
+// ellipsis.
 func shortenPath(path string, width int) string {
 	forms := pathForms(path)
 	for _, form := range forms {
@@ -274,13 +260,9 @@ func shortenPath(path string, width int) string {
 	return cutMiddle(forms[len(forms)-1], width)
 }
 
-// shortenMove returns a form of the source and a form of the destination of a
-// move that together are no wider than the width. While the two are wider,
-// the wider one gives way to its next narrower form, and the destination does
-// when both are equally wide. Once one of them is down to its name, the other
-// keeps giving way, so no name is cut while the two names fit the width. When
-// the two names alone are still wider, their middles are cut out: a name that
-// takes no more than half the width stays whole, and the other gets the rest.
+// shortenMove returns the source and destination shortened to share the available
+// display width. It removes directories from the wider path first, preserving both
+// filenames until the names alone exceed the available width.
 func shortenMove(source, destination string, width int) (shownSource, shownDestination string) {
 	sourceForms, destinationForms := pathForms(source), pathForms(destination)
 
@@ -308,13 +290,9 @@ func shortenMove(source, destination string, width int) (shownSource, shownDesti
 	}
 }
 
-// pathForms returns the forms in which the list can show a path, each
-// narrower than the one before. The first is the whole path. The next leave
-// folders out of the middle, with an ellipsis in their place: the leading
-// folder with ever fewer of the last folders, down to the parent alone; then
-// the parent without the leading folder; then the leading folder without the
-// parent; then the name without any folder. The last form is the name alone.
-// A form that would be no narrower than the one before it is left out.
+// pathForms returns progressively narrower versions of a path, starting with the full
+// path and ending with the filename. Intermediate versions replace directories with an
+// ellipsis.
 func pathForms(path string) []string {
 	separator, ellipsis := string(filepath.Separator), appstrings.Text(ellipsisKey)
 
@@ -350,9 +328,9 @@ func pathForms(path string) []string {
 	return forms
 }
 
-// cutMiddle returns the text whole when it is no wider than the width. Wider
-// text keeps its beginning and its end, in equal parts, around an ellipsis,
-// so that it fits the width.
+// cutMiddle returns text unchanged if it fits the display width. Otherwise it replaces
+// the middle with an ellipsis and gives each end an equal column budget. The ellipsis
+// remains even if it exceeds the available width.
 func cutMiddle(text string, width int) string {
 	textWidth := runewidth.StringWidth(text)
 	if textWidth <= width {
@@ -371,10 +349,9 @@ func cutMiddle(text string, width int) string {
 	return runewidth.Truncate(text, keptWidth, "") + ellipsis + ending
 }
 
-// shortenWords returns the words on one line, with each run of whitespace as
-// one space. Words wider than listWordsWidth are cut so that, with the
-// ellipsis that ends them, they take exactly that width. Empty words show
-// the unset marker.
+// shortenWords returns a single line for a reason or requester. It collapses
+// whitespace, substitutes the unset marker for an empty string, and truncates long text
+// to the column width with an ellipsis.
 func shortenWords(words string) string {
 	return runewidth.Truncate(strings.Join(strings.Fields(displayValue(words)), " "), listWordsWidth, appstrings.Text(ellipsisKey))
 }
@@ -385,9 +362,9 @@ func displayStatus(status int) string { return appstrings.Text("status." + strco
 // displayOperation returns the display name of an action type.
 func displayOperation(operation string) string { return appstrings.Text("operation." + operation) }
 
-// displayValue returns the text of a string, integer, boolean, or list value,
-// with a list in brackets. It returns the unset marker for a nil pointer, a
-// nil list, and an empty string.
+// displayValue formats strings, string lists, and settings supplied as pointers to
+// strings, integers, or booleans. It returns the unset marker for an unsupported value,
+// a nil pointer or slice, or an empty plain string.
 func displayValue(value any) string {
 	switch setting := value.(type) {
 	case *string:
@@ -415,8 +392,7 @@ func displayValue(value any) string {
 	return appstrings.Text("display.unset")
 }
 
-// ellipsisKey is the catalog key of the mark that stands where a text list
-// leaves part of a value out.
+// ellipsisKey identifies the mark used for omitted text in the action list.
 const ellipsisKey = "list.ellipsis"
 
 // Layout of a text list, in terminal columns.

@@ -11,9 +11,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// inspectEntry returns the identity and the file information of the directory
-// entry at the path, both read through one handle that does not follow a
-// reparse point.
+// inspectEntry opens the path without following a reparse point and returns the
+// item’s identity and metadata from that handle.
 //
 //nolint:wrapcheck // ObserveItem adds the path and the inspection sentinel.
 func inspectEntry(path string) (identity string, entryInfo os.FileInfo, resultErr error) {
@@ -45,9 +44,9 @@ func inspectEntry(path string) (identity string, entryInfo os.FileInfo, resultEr
 	return identity, entryInfo, nil
 }
 
-// readIdentity returns the identity of the entry that the handle is open on:
-// the volume's serial number and the entry's 128-bit file ID or, on a volume
-// that has no such IDs, its 64-bit file index.
+// readIdentity returns a volume serial number and file ID for the open handle.
+// If extended file information is unavailable, it uses the volume serial number
+// and the 64-bit file index.
 //
 //nolint:wrapcheck // ObserveItem adds the path and the inspection sentinel.
 func readIdentity(handle windows.Handle) (string, error) {

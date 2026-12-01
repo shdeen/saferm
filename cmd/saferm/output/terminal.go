@@ -30,19 +30,13 @@ type Terminal struct {
 	JSON   bool
 }
 
-// Execute carries out the request through saferm.Run and writes its result.
-// When the operation needs confirmation, Execute prompts for it, then either
-// reruns the request as confirmed for the item of the question or writes a
-// cancellation notice. When the item changed while the question was open, the
-// confirmed request changes nothing, and Execute returns ErrFileChanged with
-// the item's path. It writes a result that accompanies an error and returns
-// that error.
-//
-// Execute returns ErrCommandUnfinished, with no other error, when the written
-// result already says why the command did not finish: the confirmation was
-// declined or left unanswered, or the delete or move that the command asked
-// for was saved pending. The command's own action is the first action of its
-// result.
+// Execute runs the request and reports its result to the terminal.
+//   - If the request needs confirmation, Execute prompts on the error stream and
+//     reads from the input stream. On approval it retries with the observed
+//     occupant. If confirmation is required again, Execute returns ErrFileChanged.
+//   - It writes the result, including partial results on failure. After reporting
+//     a declined or unanswered prompt, or a newly pending delete or move, it
+//     returns ErrCommandUnfinished.
 func (terminal Terminal) Execute(ctx context.Context, request *saferm.Request) error {
 	result, err := saferm.Run(ctx, request)
 	if errors.Is(err, errs.ErrConfirmation) && result.Confirmation != nil {
@@ -72,14 +66,12 @@ func (terminal Terminal) Execute(ctx context.Context, request *saferm.Request) e
 	return terminal.report(request.Command, &result, err)
 }
 
-// ListActions carries out a list request through saferm.Run and writes the actions
-// that match it. As text, it writes pending matches first and then the most
-// recent of the other matches, each group oldest first, and never more
-// matches than a positive limit. When matches are left out, a closing line
-// gives the number written and the number of matches. As JSON, it writes
-// every match,
-// oldest first, unless the limit is positive; then it writes the most recent
-// matches, newest first, up to the limit. A limit of zero leaves no match out.
+// ListActions writes the actions matching the request to the output stream.
+//   - In text, it lists pending matches first and orders each group oldest first.
+//     A positive limit selects the newest pending matches first, then the newest
+//     remaining matches. If it omits any matches, it reports the shown and total counts.
+//   - In JSON, it lists all matches oldest first unless a positive limit selects
+//     the newest matches. It writes those newest first.
 func (terminal Terminal) ListActions(ctx context.Context, request *saferm.Request, limit int) error {
 	result, err := saferm.Run(ctx, request)
 	if err != nil {
@@ -103,12 +95,9 @@ func (terminal Terminal) ListActions(ctx context.Context, request *saferm.Reques
 	return renderTemplate(terminal.Output, "omitted", fmt.Sprintf(appstrings.Text("list.omitted"), len(result.Actions), matchCount))
 }
 
-// selectActions returns the actions that a text list shows, out of the
-// matches in creation order: the pending matches, then the other matches,
-// each group oldest first. A positive limit bounds the two groups together.
-// The most recent pending matches fill it first, and the most recent of the
-// other matches fill the room that is left. A limit of zero leaves no match
-// out.
+// selectActions takes matches in creation order and returns pending matches first,
+// oldest first within each group. A positive limit selects the newest pending actions
+// first, then fills any remaining places with the newest other actions.
 func selectActions(matches []store.Action, limit int) []store.Action {
 	pendingActions, otherActions := make([]store.Action, 0, len(matches)), make([]store.Action, 0, len(matches))
 
@@ -128,10 +117,9 @@ func selectActions(matches []store.Action, limit int) []store.Action {
 	return append(pendingActions, otherActions...)
 }
 
-// Failure writes the error to the Errors stream, as a JSON object when JSON is
-// set. The text is the error's literal form, which shows each quoted path with
-// the path's own characters, and it names once a path that an operating system
-// error repeats.
+// Failure writes the diagnostic to the error stream, as plain text or a JSON error
+// object. It displays quoted values literally and removes a repeated path from a system
+// error when the same line already quotes that path.
 func (terminal Terminal) Failure(err error) error {
 	diagnostic := errs.Unescape(dedupePaths(err.Error(), err))
 	if terminal.JSON {
@@ -143,12 +131,9 @@ func (terminal Terminal) Failure(err error) error {
 	return renderTemplate(terminal.Errors, "failure", diagnostic)
 }
 
-// dedupePaths returns the diagnostic with each path named once. An
-// operating system error beneath the cause names the path of its failed call.
-// Where the diagnostic quotes that path on the same line before the error, the
-// text of the error gives way to its reason alone. An operating system error
-// whose path the line does not quote stays whole, and so does every other
-// cause, including each cause of a joined error.
+// dedupePaths returns the diagnostic with a path error reduced to its underlying reason
+// if the same line already quotes its path. It applies this rule separately to each
+// cause in a joined error.
 func dedupePaths(diagnostic string, cause error) string {
 	var branching interface{ Unwrap() []error }
 	if errors.As(cause, &branching) {
@@ -194,10 +179,9 @@ func (terminal Terminal) Version(version string) error {
 	return nil
 }
 
-// report writes the result to the Output stream and returns the error that
-// came with it, joined with any failure to write. It writes nothing for a nil
-// result and for an error whose result is empty. A failure to write replaces
-// ErrCommandUnfinished, because the result then explains nothing.
+// report writes an available result to the output stream and returns the operation
+// error joined with any write error. If an unfinished command’s result cannot be
+// written, it returns the write error alone.
 func (terminal Terminal) report(command string, result *saferm.Result, resultErr error) error {
 	if result == nil || (resultErr != nil && result.Actions == nil && result.Config == nil && result.Removed == nil && result.Problems == nil && result.Notice == "") {
 		return resultErr
@@ -211,12 +195,9 @@ func (terminal Terminal) report(command string, result *saferm.Result, resultErr
 	return errors.Join(resultErr, writeErr)
 }
 
-// confirm writes the confirmation's prompt to the Errors stream, reads one line
-// from Input, and reports whether that line confirms. The line confirms when it
-// is y or yes in any letter case, or when it is empty and the confirmation
-// defaults to yes. Input that ends before a full line does not confirm. The
-// JSON prompt holds the question's text, path, default, and action IDs, and
-// leaves out the observation of the occupant.
+// confirm writes the question to the error stream and waits for a complete input line
+// or context cancellation. It accepts y or yes in any case, or a blank line when yes is
+// the default. End of input before a newline declines the question.
 func (terminal Terminal) confirm(ctx context.Context, confirmation saferm.Confirmation) (bool, error) {
 	prompt, err := RenderString(confirmation.Prompt, confirmation)
 	if err != nil {
@@ -262,8 +243,9 @@ func (terminal Terminal) confirm(ctx context.Context, confirmation saferm.Confir
 	}
 }
 
-// answer is one line read from the confirmation input, with the error that
-// ended the read, if any.
+// answer contains the result of reading a confirmation reply.
+//   - text: input through the first newline or read error
+//   - err: the error that ended the read, if any
 type answer struct {
 	text string
 	err  error

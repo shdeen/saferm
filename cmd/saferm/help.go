@@ -20,10 +20,7 @@ import (
 //go:embed templates/*.tmpl
 var helpTemplates embed.FS
 
-// helpTemplate holds the help copy as named templates: the usage and arguments
-// of each command, and the usage of each flag. A flag that takes a value names
-// that value between backquotes in its usage, which is where urfave/cli reads
-// the name that it shows beside the flag.
+// helpTemplate contains the parsed usage text for commands, arguments, and flags.
 //
 //nolint:gochecknoglobals // Parsed once from embedded help and executed without mutation.
 var helpTemplate = template.Must(template.New("appstrings").Funcs(template.FuncMap{"statuses": helpStatuses, "join": strings.Join}).ParseFS(helpTemplates, "templates/appstrings.tmpl"))
@@ -76,9 +73,8 @@ func configureHelp(command *cli.Command) {
 	}
 }
 
-// showHelp writes the help page for the command path that the topics of the
-// help command name, or the root help page when there are none. It returns
-// ErrCommandUnknown for a topic that is no command.
+// showHelp writes the help page for the requested command path, or the root page if no
+// topic was given. It returns ErrCommandUnknown for an unrecognized topic.
 func showHelp(ctx context.Context, command *cli.Command) error {
 	selected := command.Root()
 

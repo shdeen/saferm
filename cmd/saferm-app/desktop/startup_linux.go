@@ -20,9 +20,10 @@ import (
 //go:embed autostart.desktop
 var autostartTemplate string
 
-// registerNotifier writes an autostart entry for SafeRM Notify in the user's
-// configuration directory and starts SafeRM Notify. It does nothing when the
-// entry already exists.
+// registerNotifier sets up the supplied notifier executable unless its autostart entry
+// already exists.
+//   - Writes the autostart entry in the user’s configuration directory.
+//   - Starts the notifier in a new session and waits for it in the background.
 func registerNotifier(notifierPath string) error {
 	configDirectory, err := os.UserConfigDir()
 	if err != nil {

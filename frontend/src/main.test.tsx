@@ -24,6 +24,7 @@ vi.mock('./bridge/desktop', function mockDesktop() {
   };
 });
 
+/** Clears the rendered app, stored color scheme, and document contents between startup tests. */
 afterEach(function resetDocument() {
   cleanup();
   window.localStorage.clear();

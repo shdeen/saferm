@@ -11,12 +11,9 @@ import (
 	"github.com/shdeen/saferm/internal/errs"
 )
 
-// Transfer moves an item from the source to an empty destination. It returns
-// ErrFileExists when the destination is occupied and preserves both items.
-//
-// Across filesystems, Transfer copies the item and removes the source only
-// after the copy completes. A failed copy leaves the source intact and leaves
-// the partial copy at the destination.
+// Transfer moves the source item to an unoccupied destination. Across
+// filesystems, it copies the item before removing the source. A failed copy can
+// leave an incomplete destination.
 func Transfer(ctx context.Context, source, destination string) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("%w: %w", errs.ErrOperationCanceled, err)
@@ -128,9 +125,9 @@ func copyDirectory(ctx context.Context, source, destination string, mode os.File
 	return nil
 }
 
-// copyFile copies the contents of the source file to a new destination file
-// that has the supplied permissions, and syncs the destination to disk.
-// Canceling the context stops the copy.
+// copyFile copies the source file to a new destination using the supplied
+// permission bits, subject to the process umask. It checks for cancellation
+// between reads and syncs the completed copy to disk.
 func copyFile(ctx context.Context, source, destination string, mode os.FileMode) (resultErr error) {
 	sourceFile, err := os.Open(source)
 	if err != nil {
@@ -156,15 +153,17 @@ func copyFile(ctx context.Context, source, destination string, mode os.FileMode)
 	return nil
 }
 
-// closeTransfer closes the file and joins a failure to close it into the error
-// that resultErr points to.
+// closeTransfer closes the file and appends any close failure to the caller’s
+// result error.
 func closeTransfer(file *os.File, resultErr *error) {
 	if err := file.Close(); err != nil {
 		*resultErr = errors.Join(*resultErr, fmt.Errorf("%q: %w: %w", file.Name(), errs.ErrFileTransfer, err))
 	}
 }
 
-// contextReader reads from the wrapped reader until its context is canceled.
+// contextReader checks for cancellation before each read.
+//   - ctx: the context that controls the read.
+//   - reader: the source of the bytes.
 //
 //nolint:containedctx // io.Reader has no context parameter; this adapter lives for one copy.
 type contextReader struct {
@@ -172,8 +171,9 @@ type contextReader struct {
 	reader io.Reader
 }
 
-// Read reads from the wrapped reader, or returns ErrOperationCanceled once the
-// context is canceled.
+// Read fills the supplied buffer from the underlying reader and returns the
+// number of bytes read and any read error. It returns zero and
+// ErrOperationCanceled if the context is already canceled.
 func (reader *contextReader) Read(buffer []byte) (int, error) {
 	if err := reader.ctx.Err(); err != nil {
 		return 0, fmt.Errorf("%w: %w", errs.ErrOperationCanceled, err)

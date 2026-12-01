@@ -6,6 +6,11 @@ import shlex
 
 
 def generate(check_only):
+    """Render the shell and PowerShell installers from their templates and message catalog.
+
+    In check mode, raise ValueError if either output differs from its file. Otherwise
+    write both installer scripts.
+    """
     installer_directory = Path(__file__).parent
     message_catalog = json.loads((installer_directory / 'copy.json').read_text())
     for extension, language in [('sh', 'shell'), ('ps1', 'powershell')]:

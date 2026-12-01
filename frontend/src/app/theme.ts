@@ -1,10 +1,6 @@
 import { Modal, Tooltip, createTheme } from '@mantine/core';
 
-/**
- * The application's Mantine theme: Source Sans 3 for all text, the blue of the logo as
- * the primary color, navy surfaces for the dark scheme, and tooltips that open for the
- * pointer and for keyboard focus alike.
- */
+/** Defines the desktop colors, typography, and defaults for tooltips and dialogs. */
 export const theme = createTheme({
   primaryColor: 'blue',
   primaryShade: 7,

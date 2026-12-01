@@ -22,10 +22,16 @@ import threading
 
 
 def checksum(path):
+    """Read the file at the supplied path and return its hexadecimal SHA-256 digest."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def run_installer(installer_script, environment, system, output_path):
+    """Run the installer for the specified system and return the completed process.
+
+    Use the supplied environment. Write combined standard output and standard error
+    to the supplied log path and print the same text.
+    """
     if system == 'windows':
         script_text = installer_script.read_text()
         command_text = "$ErrorActionPreference = 'Stop'\ntry {\n" + script_text + "\n(Get-Command saferm -CommandType Application).Source\n} catch { Write-Error $_; exit 1 }"
@@ -41,6 +47,8 @@ def run_installer(installer_script, environment, system, output_path):
 
 
 def verify_installation(system, environment, version, installer_output):
+    """Check the installed executables, CLI lookup, and platform-specific version metadata against the
+    requested release. Run CLI help and return the executable checksums by path."""
     if system == 'darwin':
         application_bundle = Path(environment['SAFERM_INSTALL_DIR']) / 'SafeRM.app'
         cli_path = application_bundle / 'Contents/MacOS/saferm'
@@ -87,6 +95,12 @@ def verify_installation(system, environment, version, installer_output):
 
 
 def run_cases(release_dir, version, work_dir, previous_release_dir=None, previous_version=None):
+    """Check installation, reinstallation, and failure cases on the host.
+
+    - Serve the supplied releases over local HTTP and save installer logs in the work directory.
+    - Install the previous version first when a previous release is supplied.
+    - On Windows, run the uninstaller and check that it preserves the user's test data.
+    """
     system = platform.system().lower()
     server_dir = work_dir / 'server'
     download_dir = server_dir / 'download' / ('v' + version)

@@ -3,13 +3,12 @@ import { Button, TextInput } from '@mantine/core';
 import { chooseDirectory, directoryExists } from '../bridge/operations';
 import { appstrings } from '../shared/text';
 
-/** Milliseconds that the valid label stays on display. */
+/** Sets how long a successful directory check remains visible, in milliseconds. */
 const validLabelDuration = 5000;
 
 /**
- * Edits the trash directory. A typed path is checked once focus leaves the field and
- * is reported only when the directory exists. A path chosen in the native dialog is
- * reported without a check. An initial path that does not exist is marked invalid.
+ * Renders the trash directory field and folder picker. It checks typed paths on blur, accepts
+ * a directory chosen in the picker, and flags a missing initial directory.
  */
 export function TrashDirectory({
   initialPath,
@@ -37,6 +36,10 @@ export function TrashDirectory({
   const focused = useRef(false);
 
   useEffect(
+    /**
+     * Checks the supplied initial directory and reports a missing directory or lookup failure
+     * while mounted.
+     */
     function checkInitialDirectory() {
       mounted.current = true;
       const requestNumber = validationRequest.current;
@@ -56,6 +59,10 @@ export function TrashDirectory({
   );
 
   useEffect(
+    /**
+     * Starts a timer for a successful validation message and returns a function that cancels
+     * it.
+     */
     function expireValidLabel() {
       if (validation !== 'valid') return;
       const labelTimer = window.setTimeout(function clearValidLabel() {
@@ -69,8 +76,8 @@ export function TrashDirectory({
   );
 
   /**
-   * Checks the typed path and reports it when the directory exists. Discards the
-   * result when the path was edited again during the check.
+   * Checks an edited path and reports it if the directory exists and no newer edit superseded
+   * the check. Shows the result after the field loses focus and reports lookup errors.
    */
   async function validateManualEdit() {
     if (!editedSinceFocus.current) return;
@@ -88,8 +95,9 @@ export function TrashDirectory({
   }
 
   /**
-   * Prompts for a directory in the native dialog and reports the chosen path. When
-   * the dialog is canceled, it checks the typed path instead.
+   * Opens the directory picker using the current path as its suggested starting point, then
+   * reports the selection or error. Canceling the picker starts validation of any pending
+   * typed edit.
    */
   async function selectDirectory() {
     ++validationRequest.current;

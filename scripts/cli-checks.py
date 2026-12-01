@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Permanent binary checks: recoverable delete, move, restore and replacement;
-consent, exit statuses of unfinished requests, independent review, linked decisions, pending notifications, recording
-and transfer failures, unreused action IDs, CLI independence,
-built-in trash and retention settings, values that replace unusable ones, review patterns, folder requests, malformed
-patterns, and the JSON form of results; the command line with no command and the version forms, the text list and its limit, the
-list and notification settings, moves into a directory, answers and approvals that apply to the unchanged item,
-command results and diagnostics, and help options.
+"""Run the permanent checks against a supplied SafeRM binary.
 
-Uses copies of a supplied real document. All effects stay in the supplied test
-directory. The caller retains that directory for inspection and cleanup.
+- Recoverable deletes, moves, restores, replacements, and moves into a directory.
+- Consent and approval for the observed item, independent reviews, linked decisions,
+  pending notifications, and exit statuses for unfinished requests.
+- History recording and transfer failures, action IDs, and operation without the GUI.
+- Trash, retention, list, and notification settings, including defaults and invalid
+  values. Review checks cover folders and malformed patterns.
+- Text and JSON results, list limits, diagnostics, help, version, and invocation
+  without a command.
+
+The checks copy the supplied document into test homes under the requested directory.
+Notification checks use a local TCP listener. The caller retains the test directory.
 """
 from datetime import datetime, timedelta, timezone
 import json
@@ -28,7 +31,10 @@ import tomllib
 
 
 class Commands:
+    """Run SafeRM commands against a shared test home and source document."""
     def __init__(self, binary, directory, document):
+        """Create the test home, resolve the CLI and source document paths, and load the messages used
+        to check command output."""
         self.binary = str(Path(binary).resolve(strict=True))
         self.directory = Path(directory).resolve()
         self.directory.mkdir(parents=True, exist_ok=False)
@@ -38,12 +44,15 @@ class Commands:
         self.catalog = tomllib.loads(catalog_path.read_text())
 
     def invoke(self, *arguments, answer='', exit_code=0):
+        """Run the supplied command with JSON output and the supplied answer on standard input. Return
+        the completed process after checking its exit status."""
         process = subprocess.run([self.binary, arguments[0], '--json', *arguments[1:]],
                                  env=self.environment, input=answer, capture_output=True, text=True, timeout=10)
         assert process.returncode == exit_code, (arguments, process.returncode, process.stdout, process.stderr)
         return process
 
     def run(self, *arguments, answer='', exit_code=0):
+        """Run the JSON command with the supplied answer, check its exit status, and decode its result."""
         return self.printed_json(self.invoke(*arguments, answer=answer, exit_code=exit_code))
 
     def printed_json(self, process):
@@ -57,11 +66,14 @@ class Commands:
         return parsed_output
 
     def source(self, name):
+        """Copy the source document to the named path in the test home and return that path."""
         source = self.directory / name
         shutil.copyfile(self.document, source)
         return source
 
     def configure(self, review):
+        """Write the review patterns, test trash path, and 30-day retention period to the test
+        configuration."""
         settings = self.directory / '.saferm'
         settings.mkdir(exist_ok=True)
         (settings / 'config.toml').write_text(
@@ -70,7 +82,7 @@ class Commands:
 
 
 def json_documents(written_text):
-    """Return every JSON document that a stream holds, in order; a prompt and a diagnostic are two documents."""
+    """Decode consecutive JSON documents from the supplied text and return them in order."""
     decoder, documents, remaining_text = json.JSONDecoder(), [], written_text.strip()
     while remaining_text:
         document, document_end = decoder.raw_decode(remaining_text)
@@ -87,6 +99,8 @@ def restore_pending_text(commands, pending_delete):
 
 
 def baseline(commands):
+    """Check recoverable deletes and moves, including approval and denial of a protected delete, in
+    the test home."""
     commands.configure([])
     source = commands.source('document')
     deleted = commands.run('delete', str(source), 'Remove obsolete document')
@@ -112,7 +126,9 @@ def baseline(commands):
 
 
 def completed_record(commands):
-    # Permanent: ordinary history starts with the completed outcome.
+    """Capture the first history insert for a delete and a move and check that each records a
+    completed action."""
+    # Kind: permanent.
     commands.configure([])
     commands.run('list')
     database_path = commands.directory / '.saferm' / 'saferm.sqlite'
@@ -137,7 +153,8 @@ def completed_record(commands):
 
 
 def occupied_move_question(commands):
-    # Kind: permanent. A move to an occupied path that gets no answer preserves both items and adds no history.
+    """Check that leaving a replacement move unanswered preserves both files and the existing history."""
+    # Kind: permanent.
     commands.configure([])
     source = commands.source('refused-move-source')
     destination = commands.source('refused-move-destination')
@@ -154,7 +171,9 @@ def occupied_move_question(commands):
 
 
 def execution_before_recording(commands):
-    # Permanent: a rejected history insertion happens after filesystem execution.
+    """Install a trigger that rejects new history records and verify that an ordinary delete or move
+    has already transferred the file when the insert fails."""
+    # Kind: permanent.
     database_path = commands.directory / '.saferm' / 'saferm.sqlite'
     with sqlite3.connect(database_path) as database:
         recorded_count = database.execute('SELECT COUNT(*) FROM actions').fetchone()[0]
@@ -186,7 +205,9 @@ def execution_before_recording(commands):
 
 
 def request_push(commands):
-    # Permanent: a saved approval request pushes its ID; SafeRM Notify is not required for decisions.
+    """Listen for a pending delete's ID and token, then close the listener and check that the CLI can
+    still deny the request."""
+    # Kind: permanent.
     commands.configure([])
     source = commands.source('review-document')
     commands.configure([str(source)])
@@ -209,7 +230,9 @@ def request_push(commands):
 
 
 def unreused_ids(commands):
-    # Permanent: an ID removed by cleanup is never issued again.
+    """Remove an orphaned move from history and check that the next recorded action receives a higher
+    ID."""
+    # Kind: permanent.
     commands.configure([])
     kept = commands.run('delete', str(commands.source('kept-document')), 'Remove obsolete document')
     destination = commands.directory / 'orphaned-destination-document'
@@ -224,7 +247,9 @@ def unreused_ids(commands):
 
 
 def restore_preservation(commands):
-    # Kind: permanent. Confirmed restore records and retains the occupying item.
+    """Check that a declined restore preserves both items and that a confirmed restore records the
+    occupant as a recoverable delete."""
+    # Kind: permanent.
     for original_type in ('delete', 'move'):
         commands.configure([])
         source = commands.source(original_type + '-restore-source')
@@ -255,7 +280,9 @@ def restore_preservation(commands):
 
 
 def restore_review(commands):
-    # Kind: permanent. Force cannot bypass occupant review; the restore remains available.
+    """Force a restore over a protected occupant and check that approving its delete permits a
+    separate restore."""
+    # Kind: permanent.
     commands.configure([])
     source = commands.source('protected-restore-source')
     original = commands.run('delete', str(source), 'Retain original document')
@@ -276,7 +303,9 @@ def restore_review(commands):
 
 
 def restore_recording_failures(commands):
-    # Kind: permanent. Recording failures retain partial output and each item's recovery location.
+    """Reject history writes at three stages of a restore and check the reported actions, recovery
+    paths, and file contents after each failure."""
+    # Kind: permanent.
     commands.configure([])
     for failure_at in ('occupant', 'claim', 'outcome'):
         source = commands.source('restore-failure-' + failure_at)
@@ -319,7 +348,9 @@ def restore_recording_failures(commands):
 
 
 def move_replacement(commands, listener):
-    # Kind: permanent. Replacement preserves both documents, metadata, and ordered linked records.
+    """Check that a confirmed replacement move preserves the occupant and records both actions with
+    their request metadata. Check the listener for unexpected notifications."""
+    # Kind: permanent.
     commands.configure([])
     source = commands.source('replacement-source')
     destination = commands.directory / 'replacement-destination'
@@ -349,7 +380,9 @@ def move_replacement(commands, listener):
 
 
 def move_review(commands, listener):
-    # Kind: permanent. Source and occupant reviews independently control execution and notifications.
+    """Exercise the source and occupant review rules independently and check which actions wait, which
+    files move, and which pending IDs reach the listener."""
+    # Kind: permanent.
     for source_review, occupant_review in ((False, True), (True, False), (True, True)):
         name = f'review-{source_review}-{occupant_review}'
         source = commands.source(name + '-source')
@@ -381,7 +414,9 @@ def move_review(commands, listener):
 
 
 def move_linked_decisions(commands, listener):
-    # Kind: permanent. Combined decisions wait for consent naming both actions and preserve all bytes.
+    """Check the consent prompt, linked records, file contents, and notifications when a move and its
+    blocking delete are approved or denied together."""
+    # Kind: permanent.
     for source_review in (False, True):
         for decision in ('approve', 'deny'):
             name = f'combined-{source_review}-{decision}'
@@ -422,7 +457,9 @@ def move_linked_decisions(commands, listener):
 
 
 def move_delete_denial(commands, listener):
-    # Kind: permanent. A refused delete approval remains deniable and its denial closes the move.
+    """Check that denying the blocking delete also denies the move and preserves both files, including
+    after an approval fails because the occupant has moved."""
+    # Kind: permanent.
     for missing_occupant in (False, True):
         source = commands.source(f'denied-{missing_occupant}-source')
         destination = commands.source(f'denied-{missing_occupant}-destination')
@@ -449,7 +486,9 @@ def move_delete_denial(commands, listener):
 
 
 def move_transfer_failure(commands, listener):
-    # Kind: permanent. Permission-denied trash creation records a failed delete and denies its move.
+    """Prevent trash creation and check that the replacement records a failed delete and a denied
+    move, preserves both files, and sends no notification."""
+    # Kind: permanent.
     commands.configure([])
     source = commands.source('failed-transfer-source')
     destination = commands.source('failed-transfer-destination')
@@ -488,7 +527,9 @@ def move_transfer_failure(commands, listener):
 
 
 def move_repeated_destination(commands, listener):
-    # Kind: permanent. Independent moves use separate deletes; approval applies only to the occupant of the request.
+    """Request two moves to the same occupied path. Check that approving one changes the occupant and
+    prevents approval of the other in either order."""
+    # Kind: permanent.
     for reverse in (False, True):
         sources = [commands.source(f'repeated-{reverse}-{index}') for index in range(2)]
         sources[1].write_bytes((Path(__file__).resolve().parents[1] / 'LICENSE').read_bytes())
@@ -521,7 +562,9 @@ def move_repeated_destination(commands, listener):
 
 
 def move_recording_failure(commands, listener):
-    # Kind: permanent. Failed pair saving retains the delete's recovery location and leaves the source untouched.
+    """Reject the linked history insert and check that the CLI reports the retained occupant, leaves
+    the source in place, and sends no notification."""
+    # Kind: permanent.
     commands.configure([])
     source = commands.source('failed-pair-source')
     destination = commands.directory / 'failed-pair-destination'
@@ -548,7 +591,9 @@ def move_recording_failure(commands, listener):
 
 
 def move_preparation(commands, listener):
-    # Kind: permanent. Empty moves need no trash; invalid replacement and missing approval sources remain recoverable.
+    """Check moves to a free path, to an overlapping path, and with a missing source at approval.
+    Verify the file locations and notifications in each case."""
+    # Kind: permanent.
     source = commands.source('empty-source')
     destination = commands.directory / 'empty-destination'
     settings = commands.directory / '.saferm' / 'config.toml'
@@ -589,7 +634,9 @@ def move_preparation(commands, listener):
 
 
 def replacement_trash_location(commands, listener):
-    # Kind: permanent. Replacement refuses to relocate the trash that would retain its occupant.
+    """Check that replacing an occupant preserves access to trash when the trash path is direct, uses
+    symbolic links, or has missing directories."""
+    # Kind: permanent.
     for operation in ('move', 'restore'):
         for alias_layout in ('direct', 'through source', 'outside source'):
             for trash_exists in (False, True):
@@ -651,7 +698,9 @@ def plain_output(commands, *arguments):
 
 
 def empty_builtin_list(commands):
-    # Kind: permanent. With no configuration file, no pattern makes a delete wait for approval.
+    """Check that the default review list is empty and that deleting a dotfile without a configuration
+    file uses the built-in trash directory."""
+    # Kind: permanent.
     assert not (commands.directory / '.saferm' / 'config.toml').exists()
     source = commands.source('.sample')
     delete_action = commands.run('delete', str(source), 'Remove sample document')
@@ -667,8 +716,9 @@ def empty_builtin_list(commands):
 
 
 def omitted_or_blank_trash_path(commands):
-    # Kind: permanent. An omitted or blank trash-path uses the built-in trash directory for config,
-    # delete, restore, and move replacement.
+    """Check that an omitted, empty, or whitespace-only trash path uses the default directory for
+    deletes, restores, and move replacements."""
+    # Kind: permanent.
     built_in = commands.run('config', '--default')['trashPath']
     built_in_directory = Path(str(commands.directory) + built_in[1:]) if built_in.startswith('~') else Path(built_in)
     occupant_bytes = (Path(__file__).resolve().parents[1] / 'LICENSE').read_bytes()
@@ -699,8 +749,9 @@ def omitted_or_blank_trash_path(commands):
 
 
 def omitted_retain_period(shared_commands):
-    # Kind: permanent. An omitted retain-period uses the built-in retention period for config and cleanup;
-    # an omitted require-review stays unset. A separate home keeps earlier interrupted records out of cleanup.
+    """Check that omitting retention applies the default cleanup age and that omitting the review list
+    leaves it unset."""
+    # Kind: permanent.
     commands = Commands(shared_commands.binary, shared_commands.directory / 'retention-home', shared_commands.document)
     built_in_days = commands.run('config', '--default')['retainPeriod']
     settings = commands.directory / '.saferm' / 'config.toml'
@@ -730,11 +781,12 @@ def omitted_retain_period(shared_commands):
     print('PASS: an omitted retain-period uses the built-in retention period; an omitted require-review stays unset')
 
 
+# ANSI escape sequence for red foreground text in terminal diagnostics.
 TERMINAL_RED = '\x1b[31m'
 
 
 def invalid_value_text(commands, value):
-    """Return the catalog error for a replaced value with all whitespace removed, since the display wraps it."""
+    """Return the catalog diagnostic for the rejected setting value with whitespace removed."""
     return ''.join(commands.catalog['config']['invalidValue'].replace('{{.}}', value).split())
 
 
@@ -767,8 +819,9 @@ def terminal_output(commands, *arguments):
 
 
 def invalid_retain_period(shared_commands):
-    # Kind: permanent. A retain-period that can't be applied is replaced by the built-in one,
-    # config reports both values, and cleanup succeeds. A separate home keeps earlier interrupted records out of cleanup.
+    """Check that configuration reports an unusable retention period, substitutes the default, and
+    still allows cleanup."""
+    # Kind: permanent.
     commands = Commands(shared_commands.binary, shared_commands.directory / 'invalid-retention-home', shared_commands.document)
     built_in_days = commands.run('config', '--default')['retainPeriod']
     settings = commands.directory / '.saferm' / 'config.toml'
@@ -785,8 +838,9 @@ def invalid_retain_period(shared_commands):
 
 
 def invalid_trash_path(commands):
-    # Kind: permanent. A trash-path that can't be applied is replaced by the built-in trash directory
-    # for config, delete, move replacement, and restore replacement; the file in the way is untouched.
+    """Check that configuration reports an unusable trash path and that deletes and replacements use
+    the default trash without disturbing an obstructing file."""
+    # Kind: permanent.
     built_in = commands.run('config', '--default')['trashPath']
     built_in_directory = Path(str(commands.directory) + built_in[1:]) if built_in.startswith('~') else Path(built_in)
     occupant_bytes = (Path(__file__).resolve().parents[1] / 'LICENSE').read_bytes()
@@ -831,7 +885,9 @@ def invalid_trash_path(commands):
 
 
 def terminal_error_color(commands):
-    # Kind: permanent. On a terminal, config shows a replaced value's error in red; valid settings show no red.
+    """Check that configuration uses red for an invalid retention period on a terminal and omits red
+    for a valid period."""
+    # Kind: permanent.
     settings = commands.directory / '.saferm' / 'config.toml'
     settings.parent.mkdir(exist_ok=True)
     settings.write_text('retain-period = -5\nrequire-review = []\n')
@@ -844,13 +900,15 @@ def terminal_error_color(commands):
 
 
 def place(commands, relative_path):
-    """Copy the supplied document to a path under the test home, creating its parents."""
+    """Copy the document to the relative path in the test home, creating parent directories, and
+    return the new file's path."""
     (commands.directory / relative_path).parent.mkdir(parents=True, exist_ok=True)
     return commands.source(relative_path)
 
 
 def assert_pending(commands, pattern, *arguments):
-    """Run a delete or move that must wait for approval and record the pattern."""
+    """Run the request and return its pending action after checking the recorded pattern, the source,
+    and any move destination."""
     source = Path(arguments[1])
     link_target = source.readlink() if source.is_symlink() else None
     source_bytes = None if link_target or source.is_dir() else source.read_bytes()
@@ -867,7 +925,8 @@ def assert_pending(commands, pattern, *arguments):
 
 
 def assert_completed(commands, *arguments):
-    """Run a delete or move that no pattern protects; its source must be gone."""
+    """Run the request and return its completed action after checking that the source is gone and no
+    review rule was recorded."""
     source = Path(arguments[1])
     action = commands.run(*arguments)
     assert action['status'] == 1 and 'reviewRule' not in action, action
@@ -876,8 +935,9 @@ def assert_completed(commands, *arguments):
 
 
 def name_and_path_patterns(commands):
-    # Kind: permanent. A pattern with no slash before its last character matches a name in any
-    # folder; one with a slash applies from the filesystem root; one that starts with ~ from home.
+    """Check which files require review for a filename pattern, a pattern relative to the filesystem
+    root, and a pattern relative to home."""
+    # Kind: permanent.
     commands.configure(['*.pem'])
     assert_pending(commands, '*.pem', 'delete', str(place(commands, 'kinds/keys/a.pem')), 'Remove key')
     assert_completed(commands, 'delete', str(place(commands, 'kinds/keys/a.pem.bak')), 'Remove backup')
@@ -893,7 +953,9 @@ def name_and_path_patterns(commands):
 
 
 def folder_contents_protected(commands):
-    # Kind: permanent. A pattern that matches a folder protects everything inside it.
+    """Check that a folder pattern protects nested files and permits deletes in a similarly named
+    sibling."""
+    # Kind: permanent.
     commands.configure(['~/vault/'])
     assert_pending(commands, '~/vault/', 'delete', str(place(commands, 'vault/deep/file')), 'Remove vault file')
     assert_completed(commands, 'delete', str(place(commands, 'vault-other/deep/file')), 'Remove other file')
@@ -901,8 +963,9 @@ def folder_contents_protected(commands):
 
 
 def bracket_folder_name(commands):
-    # Kind: permanent. A folder whose real name holds [ is protected under exactly that name, by a
-    # pattern that escapes the bracket and by a pattern written through a link to the folder.
+    """Check that an escaped bracket and a directory link both protect files under the intended
+    directory name."""
+    # Kind: permanent.
     album_link = commands.directory / 'photos' / 'alias'
     album_link.parent.mkdir()
     album_link.symlink_to(commands.directory / 'photos' / 'Album[1]', target_is_directory=True)
@@ -914,9 +977,9 @@ def bracket_folder_name(commands):
 
 
 def linked_patterns(commands):
-    # Kind: permanent. A pattern that spells out a link's path protects the link and its target; a
-    # pattern that matches the link through a wildcard protects the link alone; a pattern that ends
-    # in a slash matches a link that points to a folder.
+    """Check how literal and wildcard patterns protect symbolic links, their targets, and links to
+    directories."""
+    # Kind: permanent.
     documents_folder = commands.directory / 'My Documents'
     linked_document = place(commands, 'My Documents/reports/x')
     documents_link = commands.directory / 'MyDocuments'
@@ -943,7 +1006,9 @@ def linked_patterns(commands):
 
 
 def letter_case(commands):
-    # Kind: permanent. Letter case matters for a name exactly when its folder tells two spellings apart.
+    """Measure case sensitivity in the test directory and check that the review rule matches path
+    spellings accordingly."""
+    # Kind: permanent.
     probe_folder = commands.directory / 'spellings'
     probe_folder.mkdir()
     for probe_name in ('probe', 'PROBE'):
@@ -963,7 +1028,8 @@ def letter_case(commands):
 
 
 def recorded_pattern(commands):
-    # Kind: permanent. A pending action records the first listed pattern that protects its source.
+    """Check that a pending delete records the first applicable pattern in configuration order."""
+    # Kind: permanent.
     for patterns, first_protecting_pattern in ((['*.pem', '~/order/vault/'], '*.pem'), (['~/order/vault/', '*.pem'], '~/order/vault/')):
         commands.configure(patterns)
         assert_pending(commands, first_protecting_pattern, 'delete', str(place(commands, 'order/vault/key.pem')), 'Remove key')
@@ -974,8 +1040,9 @@ def recorded_pattern(commands):
 
 
 def folder_requests(commands):
-    # Kind: permanent. A delete or move of a folder that contains a protected item needs approval,
-    # and records the first listed pattern that protects an item inside the folder.
+    """Check that a delete or move of a directory waits for review when a descendant matches, and
+    records the first matching pattern."""
+    # Kind: permanent.
     commands.configure(['.git/'])
     project_folder = commands.directory / 'contents' / 'proj'
     repository_file = place(commands, 'contents/proj/.git/config')
@@ -994,7 +1061,9 @@ def folder_requests(commands):
 
 
 def unfollowed_link(commands):
-    # Kind: permanent. A link inside a deleted folder is judged as a link and is not followed.
+    """Delete a directory containing a symbolic link and check that the link is in trash and its
+    target is intact."""
+    # Kind: permanent.
     commands.configure(['.git/'])
     repository_file = place(commands, 'links/proj/.git/config')
     linker_folder = commands.directory / 'links' / 'linker'
@@ -1007,7 +1076,8 @@ def unfollowed_link(commands):
 
 
 def unlock_folders(directory):
-    """Give back the owner permissions of every folder under the directory that has none."""
+    """Set owner permissions to read, write, and search on descendant directories that lack all three,
+    skipping symbolic links."""
     for parent, folder_names, _ in os.walk(directory):
         for folder_name in folder_names:
             folder = Path(parent) / folder_name
@@ -1016,9 +1086,9 @@ def unlock_folders(directory):
 
 
 def unreadable_folders(commands):
-    # Kind: permanent. An unreadable folder holds a request only when some pattern could apply
-    # inside it and no visible item is protected; SafeRM then warns about the folder, in the
-    # text after the action and in the problems list of the JSON result.
+    """Check when an unreadable directory causes a pending delete or a warning in text and JSON.
+    Restore access to the test directories afterward."""
+    # Kind: permanent.
     try:
         for patterns, case_name in (([], 'none'), ([''], 'empty'), (['~/Contracts/'], 'elsewhere')):
             commands.configure(patterns)
@@ -1061,7 +1131,9 @@ def unreadable_folders(commands):
 
 
 def occupant_contents(commands):
-    # Kind: permanent. The occupying delete of a move or restore replacement checks what the occupant contains.
+    """Check whether a move or restore can replace a directory when a review rule protects a file
+    inside it."""
+    # Kind: permanent.
     commands.configure(['*.pem'])
     unprotected_moving_folder = place(commands, 'occupied/plain-moving/document').parent
     unprotected_occupant_folder = place(commands, 'occupied/plain-occupant/notes/a.txt').parents[1]
@@ -1104,8 +1176,9 @@ def occupant_contents(commands):
 
 
 def malformed_pattern(commands):
-    # Kind: permanent. While the list holds a malformed pattern, every delete is saved pending and
-    # reported with an error that names the pattern; config reports the same error.
+    """Check that a malformed rule holds deletes for review and appears in the diagnostics for both
+    delete and config."""
+    # Kind: permanent.
     error_text = (commands.catalog['error']['ruleMalformedDetail']
                   .replace('%q', json.dumps('[abc')).replace('%w', commands.catalog['error']['ruleMalformed']))
     commands.configure(['[abc'])
@@ -1137,11 +1210,12 @@ def malformed_pattern(commands):
 
 
 def action_lists(commands):
-    # Kind: permanent. With --json, a delete, move, dispose, or restore prints a result whose
-    # actions list holds every action, also when it holds one; view prints one action object and
-    # list prints a list of actions.
+    """Check that JSON operation results wrap even a single action in a list, while view returns a
+    record and list returns an array."""
+    # Kind: permanent.
     def listed_action(*arguments, exit_code=0):
-        """Run a command that must print a result holding only a list of one action; return the action."""
+        """Run the command and return its sole action after checking that the JSON response contains
+        only the actions list."""
         printed_result = json.loads(commands.invoke(*arguments, exit_code=exit_code).stdout)
         assert list(printed_result) == ['actions'] and len(printed_result['actions']) == 1, (arguments, printed_result)
         return printed_result['actions'][0]
@@ -1167,7 +1241,8 @@ def action_lists(commands):
 
 
 def assert_notifications(listener, action_ids):
-    """Read saved request notifications in order and reject any extra notification."""
+    """Accept one connection per expected action ID and check the token and delivery order. Set a
+    short timeout on the supplied listener to check for unexpected notifications."""
     for action_id in action_ids:
         listener.settimeout(1)
         connection, _ = listener.accept()
@@ -1206,14 +1281,16 @@ def write_settings(commands, review, extra_settings=''):
 
 
 def read_question(process, expects_json, seconds=10):
-    """Return the question that the process wrote to standard error, and the queue that receives the characters after it.
+    """Return the text or JSON question from standard error and the queue of subsequent characters.
 
-    A text question is one line. A JSON question is one complete JSON object, however it is laid out and whether or not a
-    line break follows it. The queue ends with an empty string when standard error closes. Fails when the question does
-    not arrive in time."""
+    If standard error closes or the allotted time expires before a complete question
+    arrives, kill the process and raise AssertionError.
+    """
     error_characters = queue.Queue()
 
     def collect_characters():
+        """Read standard error into the shared queue one character at a time, ending with an empty
+        string at EOF."""
         while True:
             error_character = process.stderr.read(1)
             error_characters.put(error_character)
@@ -1252,15 +1329,14 @@ def read_remainder(error_characters, seconds=10):
 
 
 def occupant_bytes():
-    """Return bytes that differ from the supplied document's, for an item that occupies a path."""
+    """Return the repository license bytes for use as the occupant of a test path."""
     return (Path(__file__).resolve().parents[1] / 'LICENSE').read_bytes()
 
 
-# ---- Open change: CLI history, replacement consent, and command results ----
-
-
 def root_command_line(shared_commands):
-    # Kind: permanent. No command and the help forms show one page; an unknown command is named; root flags stay rejected.
+    """Check the root help forms, unknown-command diagnostic, and rejection of command-specific flags
+    at the root."""
+    # Kind: permanent.
     commands = new_home(shared_commands, 'root-command-line')
     commands.configure([])
     for _ in range(2):
@@ -1281,7 +1357,9 @@ def root_command_line(shared_commands):
 
 
 def version_forms(shared_commands):
-    # Kind: permanent. The three version forms print the build's stamped version without settings or history.
+    """Check the version command and flags against the executable's module version with malformed
+    configuration text and no history database."""
+    # Kind: permanent.
     commands = new_home(shared_commands, 'version-forms')
     build_information = subprocess.run(['go', 'version', '-m', commands.binary], stdout=subprocess.PIPE, text=True, check=True).stdout
     module_fields = next(line.split() for line in build_information.splitlines() if line.split()[:1] == ['mod'])
@@ -1302,14 +1380,13 @@ def version_forms(shared_commands):
     print('PASS: version, --version, and -v print the stamped version (' + stamped_version + ') without settings or history')
 
 
+# Catalog keys for the columns in a text history list, in display order.
 LIST_COLUMNS = ('id', 'date', 'type', 'status', 'requester', 'reason', 'paths')
 
 
 def read_rows(commands, list_lines):
-    """Return the cells of each line of a text list after its line of headings, keyed by the names of the columns.
-
-    A cell is the text that a line holds from the position where its catalog heading begins to the position where the
-    next heading begins, without the spaces after it."""
+    """Return one dictionary per displayed action, using the catalog headings to locate each column
+    and stripping trailing padding."""
     column_starts, search_start = [], 0
     for column in LIST_COLUMNS:
         heading = commands.catalog['listHeading'][column]
@@ -1322,9 +1399,9 @@ def read_rows(commands, list_lines):
 
 
 def list_rows(shared_commands):
-    # Kind: permanent. The text list shows one line for each action under a line of headings, shortens long
-    # values, and shows pending actions first and then the most recent, oldest first, within its limit. A
-    # terminal and a pipe receive the same lines.
+    """Check how the text list orders and limits action records, shortens long fields, and displays
+    the same rows in a pipe and on a terminal."""
+    # Kind: permanent.
     commands = new_home(shared_commands, 'list-rows')
     held_document, held_folder = commands.directory / 'held document.txt', commands.directory / 'held folder'
     commands.configure([str(held_document), str(held_folder)])
@@ -1348,8 +1425,8 @@ def list_rows(shared_commands):
     arrow = ' ' + labels['to'] + ' '
 
     def listed(shown_actions, match_count, *arguments):
-        """Check that the list shows exactly these actions, one line each and in this order, directly followed by
-        the count of the matches when it leaves some out. Return the cells of the lines."""
+        """Check the displayed action IDs, their order, and the count of omitted matches. Return the
+        displayed cells keyed by column name."""
         list_lines = text_output(commands, 'list', *arguments).stdout.splitlines()
         count_lines = [labels['omitted'] % (len(shown_actions), match_count)] if len(shown_actions) < match_count else []
         assert list_lines[1 + len(shown_actions):] == count_lines, (arguments, list_lines)
@@ -1392,7 +1469,9 @@ def list_rows(shared_commands):
 
 
 def list_limits(shared_commands):
-    # Kind: permanent. A list counts every match, shows the newest up to its limit, and keeps the JSON array whole.
+    """Check limits, filters, match counts, invalid arguments, and JSON ordering. Verify that cleanup
+    also reaches orphaned moves outside the configured list limit."""
+    # Kind: permanent.
     commands = new_home(shared_commands, 'list-limits')
     commands.configure([])
     delete_ids, delete_sources, move_ids, move_destinations = [], {}, [], []
@@ -1406,7 +1485,8 @@ def list_limits(shared_commands):
     newest_first = delete_ids[::-1]
 
     def assert_shown(list_process, shown_ids, match_count):
-        """Check that the text names the files of exactly these deletes, and that it counts the matches it leaves out."""
+        """Check that the text lists exactly the expected deletes and reports the number of matches
+        when the limit omits some."""
         listed_ids = {delete_id for delete_id, source in delete_sources.items() if source.name in list_process.stdout}
         assert listed_ids == set(shown_ids), (listed_ids, shown_ids, list_process.stdout)
         omitted_text = commands.catalog['list']['omitted'] % (len(shown_ids), match_count)
@@ -1452,7 +1532,9 @@ def list_limits(shared_commands):
 
 
 def preference_settings(shared_commands):
-    # Kind: permanent. Both preferences have embedded defaults, load from earlier files, apply, and report bad values.
+    """Check the defaults, saved values, and invalid-value diagnostics for the list limit and CLI
+    notification preference."""
+    # Kind: permanent.
     commands = new_home(shared_commands, 'preferences')
     default_document = tomllib.loads(text_output(commands, 'config', '--default').stdout)
     assert default_document['list-limit'] == 20 and default_document['cli-no-notify'] is False, default_document
@@ -1500,7 +1582,9 @@ def preference_settings(shared_commands):
 
 
 def directory_moves(shared_commands):
-    # Kind: permanent. A file moved to a directory lands inside it, and that recorded path serves every later step.
+    """Check that moving a file into a directory records its full destination and uses that path for
+    replacement, approval, and restore."""
+    # Kind: permanent.
     commands = new_home(shared_commands, 'directory-moves')
     commands.configure([])
     folder = commands.directory / 'shulem'
@@ -1540,7 +1624,9 @@ def directory_moves(shared_commands):
 
 
 def same_file_moves(shared_commands):
-    # Kind: permanent. A move between two names of one file is refused before any question and changes nothing.
+    """Check that a move between names for the same file fails before asking for consent, including
+    alternate case spellings on volumes that support them."""
+    # Kind: permanent.
     commands = new_home(shared_commands, 'same-file-moves')
     commands.configure([])
     original = commands.source('Quarterly.txt')
@@ -1578,7 +1664,9 @@ def same_file_moves(shared_commands):
 
 
 def replacement_consent(shared_commands):
-    # Kind: permanent. An occupied move asks once; yes and force give the same four reviewed results.
+    """Check that consent and force produce the same linked records, review requirements, and file
+    contents for an occupied move."""
+    # Kind: permanent.
     commands = new_home(shared_commands, 'replacement-consent')
     commands.configure([])
     source, free_destination = commands.source('free-source'), commands.directory / 'free-destination'
@@ -1652,7 +1740,9 @@ def replacement_consent(shared_commands):
 
 
 def approved_items(shared_commands):
-    # Kind: permanent. A yes answer and an approval apply only to the unchanged item of the request.
+    """Check that a changed source prevents approval and that replacing or removing an occupant
+    invalidates consent to replace it."""
+    # Kind: permanent.
     commands = new_home(shared_commands, 'approved-items')
     edited, unchanged = commands.source('edited document'), commands.source('unchanged document')
     commands.configure([str(edited), str(unchanged)])
@@ -1719,7 +1809,8 @@ def approved_items(shared_commands):
 
 
 def replace_with_copy(commands, path):
-    """Put a separate copy of the file at the path in its place, with the same bytes and modification time, and return the copy's file number."""
+    """Replace the file with a distinct copy that preserves its bytes and modification time. Return
+    the new inode number."""
     earlier = path.stat()
     separate_copy = commands.directory / 'separate copy'
     separate_copy.write_bytes(path.read_bytes())
@@ -1732,7 +1823,9 @@ def replace_with_copy(commands, path):
 
 
 def restore_replacement(shared_commands):
-    # Kind: permanent. A restore to an occupied path asks, preserves the occupant, and waits for a protected one.
+    """Check consent, occupant review, and recoverable file locations when restoring to an occupied
+    path. Verify that a failed restore cannot replace a later occupant."""
+    # Kind: permanent.
     commands = new_home(shared_commands, 'restore-replacement')
     for forced in (False, True):
         consent = ['--force'] if forced else []
@@ -1807,7 +1900,9 @@ def restore_replacement(shared_commands):
 
 
 def unsaved_replacement(shared_commands):
-    # Kind: permanent. When the pair cannot be saved, the text result shows where the occupant is kept.
+    """Reject the history insert during replacement and check that the text result identifies the
+    occupant in trash."""
+    # Kind: permanent.
     commands = new_home(shared_commands, 'unsaved-replacement')
     commands.configure([])
     source, destination = commands.source('unsaved-source'), commands.directory / 'unsaved-destination'
@@ -1827,7 +1922,9 @@ def unsaved_replacement(shared_commands):
 
 
 def command_results(shared_commands):
-    # Kind: permanent. The exit status says whether the requested command finished, in text and in JSON.
+    """Check CLI exit codes, partial purge results, configuration prompts, and file diagnostics in
+    both text and JSON."""
+    # Kind: permanent.
     commands = new_home(shared_commands, 'command-results')
     protected, plain = commands.source('protected document'), commands.source('plain document')
     commands.configure([str(protected)])
@@ -1950,7 +2047,9 @@ def command_results(shared_commands):
 
 
 def notification_preference(shared_commands):
-    # Kind: permanent. cli-no-notify keeps pending actions saved by the command line from the notifier.
+    """Check that disabling CLI notifications suppresses messages to the listener while preserving all
+    pending requests in history."""
+    # Kind: permanent.
     saved_records = []
     for no_notify in (False, True):
         commands = new_home(shared_commands, f'notification-{no_notify}')
@@ -1978,7 +2077,9 @@ def notification_preference(shared_commands):
 
 
 def help_options(shared_commands):
-    # Kind: permanent. Each help page lists the options that its command accepts.
+    """Check the force, list, and version help text against the corresponding options and the default
+    list limit."""
+    # Kind: permanent.
     commands = new_home(shared_commands, 'help-options')
     for name, options in (('move', ('--force', '-f')), ('restore', ('--force', '-f')), ('list', ('--limit', '--type', '--status'))):
         page = text_output(commands, 'help', name).stdout

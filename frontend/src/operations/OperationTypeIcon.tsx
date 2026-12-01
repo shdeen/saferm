@@ -2,15 +2,15 @@ import { Tooltip } from '@mantine/core';
 import { FolderInput, Trash2 } from 'lucide-react';
 import { appstrings } from '../shared/text';
 
-/** The symbol of each operation type, which the history list, the sidebar, and the forms share. */
+/** Maps the delete and move operation types to their icons. */
 export const operationIcons = { delete: Trash2, move: FolderInput };
 
-/** An operation type that has a symbol. */
+/** Identifies an operation with an assigned icon. */
 export type OperationType = keyof typeof operationIcons;
 
 /**
- * Shows the symbol of an operation type, with the type's name as its accessible name and
- * its tooltip. A type without a symbol is shown by its name.
+ * Renders the operation icon with an accessible name and tooltip, or the type name alone when
+ * no icon is available.
  */
 export function OperationTypeIcon({ operationType }: { operationType: string }) {
   const TypeIcon = operationIcons[operationType as OperationType];

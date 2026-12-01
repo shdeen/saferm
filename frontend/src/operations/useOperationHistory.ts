@@ -5,14 +5,10 @@ import { getOperationPage, getOperationStatuses, type ActionPage } from '../brid
 const refreshInterval = 5000;
 
 /**
- * Loads one page of operation history with the status codes, and keeps both current.
- * It starts unfiltered on page one, with twenty operations per page. It reloads when a
- * filter, the page, or the revision changes, when the window gains focus, and
- * periodically while the document is visible. The page on display stays until its
- * replacement has loaded, and `loading` is true only until the first page has loaded or
- * failed. It discards a response when a newer request has started. Changing a filter or
- * the page size returns to page one. `showPage` sets both filters and the page together
- * and reads the list again, also when they are the ones on display.
+ * Returns the filtered history page, status codes, loading and error state, and controls for
+ * paging and refreshing. It refreshes on mount and whenever the revision, filters, or page
+ * changes. Timed and window-focus refreshes run while the document is visible, and cleanup
+ * removes both triggers and invalidates outstanding reads.
  */
 export function useOperationHistory(revision: number) {
   const [history, setHistory] = useState<ActionPage>();
@@ -26,6 +22,10 @@ export function useOperationHistory(revision: number) {
   const [shownPages, setShownPages] = useState(0);
   const requestSequence = useRef(0);
 
+  /**
+   * Fetches the current page and status codes. Only the most recent request updates the
+   * displayed page or error.
+   */
   const refresh = useCallback(
     async function refreshHistory() {
       const currentSequence = ++requestSequence.current;
@@ -48,13 +48,22 @@ export function useOperationHistory(revision: number) {
   );
 
   useEffect(
+    /**
+     * Refreshes the page and registers the interval and window focus listener. Returns their
+     * cleanup function.
+     */
     function refreshOnChange() {
       void refresh();
+      /** Requests a history refresh while the document is visible. */
       function refreshWhenVisible() {
         if (!document.hidden) void refresh();
       }
       const intervalID = window.setInterval(refreshWhenVisible, refreshInterval);
       window.addEventListener('focus', refreshWhenVisible);
+      /**
+       * Invalidates outstanding reads, clears the refresh interval, and removes the focus
+       * listener.
+       */
       return function stopRefreshing() {
         requestSequence.current++;
         window.clearInterval(intervalID);
@@ -64,18 +73,22 @@ export function useOperationHistory(revision: number) {
     [refresh, revision, shownPages],
   );
 
+  /** Sets the status filter and returns to the first page. */
   function filterStatus(status: string) {
     setStatusFilter(status);
     setPageNumber(1);
   }
+  /** Sets the operation type filter and returns to the first page. */
   function filterType(actionType: string) {
     setTypeFilter(actionType);
     setPageNumber(1);
   }
+  /** Changes the number of actions per page and returns to the first page. */
   function resizePage(size: number) {
     setPageSize(size);
     setPageNumber(1);
   }
+  /** Applies both filters and requests the given page, even when it is already displayed. */
   function showPage(actionType: string, status: string, page: number) {
     setTypeFilter(actionType);
     setStatusFilter(status);

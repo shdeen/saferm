@@ -241,8 +241,9 @@ func TestMoveRestore(t *testing.T) {
 // Test class: Core.
 // Test kind: Permanent.
 // What is under test:
-// A home dotfile and a .git directory that review rules name wait for review.
-// Approval executes once and denial leaves files.
+// A protected dotfile delete waits for review, records a rule, and preserves
+// the file after denial. Approval of that denied action fails. A protected
+// directory move also waits and completes when approved.
 func TestReviewDecisions(t *testing.T) {
 	home := isolateHome(t)
 	secret := filepath.Join(home, ".secret")
@@ -290,7 +291,10 @@ func TestReviewDecisions(t *testing.T) {
 // Test class: Core.
 // Test kind: Permanent.
 // What is under test:
-// List filters combine type and status; view returns the recorded reason and optional metadata.
+// Filtering for completed deletes returns the recorded delete, while filtering
+// for moves returns nothing. Viewing the delete reproduces the complete
+// recorded action, including its requester and description, and the action
+// encodes as valid JSON.
 func TestInspectHistory(t *testing.T) {
 	home := configuredHome(t, 30)
 	source := filepath.Join(home, "source")
@@ -326,8 +330,9 @@ func TestInspectHistory(t *testing.T) {
 // Test class: Core.
 // Test kind: Permanent.
 // What is under test:
-// Purge deletes a selected trashed file and keeps its record; it rejects a move
-// without touching its destination and does not claim a missing item was removed.
+// Purging a deleted file removes the trash item and returns the action as
+// purged. Purging a move fails and preserves its destination. Repeating the
+// purge of the deleted file also fails.
 func TestPurge(t *testing.T) {
 	home := configuredHome(t, 30)
 	source := filepath.Join(home, "source")
@@ -459,6 +464,8 @@ func TestStatusParsing(t *testing.T) {
 	}
 }
 
+// isolateHome creates a temporary directory, sets HOME and USERPROFILE to it
+// for the test, and returns its path.
 // Test class: Core: Helper.
 func isolateHome(t *testing.T) string {
 	t.Helper()
@@ -469,6 +476,8 @@ func isolateHome(t *testing.T) string {
 	return home
 }
 
+// configuredHome returns a temporary test home configured with its own trash
+// directory and the supplied retention period in days.
 // Test class: Core: Helper.
 func configuredHome(t *testing.T, days int) string {
 	t.Helper()
@@ -478,12 +487,16 @@ func configuredHome(t *testing.T, days int) string {
 	return home
 }
 
+// writeConfig writes the supplied document to the configuration file in the
+// test home.
 // Test class: Core: Helper.
 func writeConfig(t *testing.T, home, document string) {
 	t.Helper()
 	writeFile(t, filepath.Join(home, ".saferm", "config.toml"), document)
 }
 
+// writeFile creates any missing parent directories and writes the supplied
+// contents to the fixture file.
 // Test class: Core: Helper.
 func writeFile(t *testing.T, path, contents string) {
 	t.Helper()
@@ -497,6 +510,8 @@ func writeFile(t *testing.T, path, contents string) {
 	}
 }
 
+// assertFile reports a test failure if the file cannot be read or its contents
+// differ from the supplied text.
 // Test class: Core: Helper.
 func assertFile(t *testing.T, path, contents string) {
 	t.Helper()
@@ -507,6 +522,8 @@ func assertFile(t *testing.T, path, contents string) {
 	}
 }
 
+// assertAbsent reports a test failure unless inspecting the path itself reports
+// that it does not exist.
 // Test class: Core: Helper.
 func assertAbsent(t *testing.T, path string) {
 	t.Helper()
@@ -532,6 +549,9 @@ func runConfirmed(t *testing.T, request Request) (Result, error) {
 	return result, err
 }
 
+// performAction runs the request and returns its single action. It reports a
+// test failure and returns a zero action on an error or an unexpected number of
+// actions.
 // Test class: Core: Helper.
 func performAction(t *testing.T, request Request) store.Action {
 	t.Helper()

@@ -10,10 +10,9 @@ import (
 	"golang.org/x/term"
 )
 
-// formatConfigurationField returns the terminal output for one setting: the
-// label in a fixed-width column with the value beside it, each wrapped onto
-// further lines as needed. A list value is joined with commas, an unset value
-// shows the unset marker, and an empty value shows the empty marker.
+// formatConfigurationField returns a labeled setting wrapped to the configuration
+// display width. It joins review patterns with commas and distinguishes empty values
+// from unset settings.
 func formatConfigurationField(fieldLabel string, configuredValue any) string {
 	displayedValue := displayValue(configuredValue)
 	if patterns, isList := configuredValue.([]string); isList && patterns != nil {
@@ -27,9 +26,8 @@ func formatConfigurationField(fieldLabel string, configuredValue any) string {
 	return formatField(fieldLabel, strings.Split(runewidth.Wrap(displayedValue, configurationWidth-configurationLabelWidth), "\n"), configurationLabelWidth)
 }
 
-// formatField returns a label in a column of the given width with the lines of
-// its value beside it. A label that does not fit its column with the gap after
-// it continues on further lines, as do the further lines of the value.
+// formatField returns the label and supplied value lines side by side, with the label
+// wrapped and padded to its column width.
 func formatField(fieldLabel string, valueLines []string, labelWidth int) string {
 	labelLines := strings.Split(runewidth.Wrap(fieldLabel, labelWidth-fieldColumnGap), "\n")
 
@@ -60,9 +58,9 @@ type invalidValueFormatter struct {
 	colored bool
 }
 
-// format returns the catalog error that names the value from the file, wrapped
-// between words in the value column below the setting, or an empty string when
-// the value is empty.
+// format returns a wrapped diagnostic for the rejected setting value, or an empty
+// string when no value was rejected. It colors the diagnostic red when color is
+// enabled.
 func (formatter invalidValueFormatter) format(invalidValue string) (string, error) {
 	if invalidValue == "" {
 		return "", nil

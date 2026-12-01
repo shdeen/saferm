@@ -16,14 +16,9 @@ import (
 // shutdownTimeout limits the wait for SafeRM Notify to exit after a stop request.
 const shutdownTimeout = 10 * time.Second
 
-// ForwardActivation sends this process's command line and working directory to
-// a running instance of the identified application, and reports whether such an
-// instance exists. After sending --quit to SafeRM Notify, it also waits for
-// SafeRM Notify to exit, so that an installer can replace its files.
-//
-// Wails looks up the running instance's message-only window with FindWindowW,
-// which cannot find a message-only window. ForwardActivation looks it up with
-// FindWindowExW and sends the message in the format that Wails expects.
+// ForwardActivation sends the command line and working directory to the named running
+// instance. It returns false when no window is found or the message cannot be prepared.
+// A forwarded --quit request to SafeRM Notify also waits for that process to exit.
 func ForwardActivation(applicationID string) (bool, error) {
 	windowClass := windows.StringToUTF16Ptr("wails-app-" + applicationID + "-sic")
 	windowName := windows.StringToUTF16Ptr("wails-app-" + applicationID + "-siw")
@@ -50,10 +45,10 @@ func ForwardActivation(applicationID string) (bool, error) {
 	return true, deliverActivation(window, string(document), stopNotifier)
 }
 
-// deliverActivation sends the activation document to the running instance's
-// window. For a SafeRM Notify stop request, it then waits up to shutdownTimeout for
-// that process to exit and returns ErrNotifierStop when the process is still
-// running.
+// deliverActivation sends the activation document to the supplied window. When
+// stopping SafeRM Notify, it waits up to shutdownTimeout for the process to exit.
+// It returns ErrNotifierStop if it cannot identify or open the process, or if the
+// wait fails or times out.
 func deliverActivation(window w32.HWND, document string, stopNotifier bool) error {
 	var process windows.Handle
 

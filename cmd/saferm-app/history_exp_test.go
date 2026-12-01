@@ -17,7 +17,12 @@ import (
 )
 
 // TestInvalidFilters verifies invariant #1: Invalid list filters.
-// Test class: Expanded. Test layer: Hardening/adversarial. Test kind: Permanent.
+// Test class: Expanded.
+// Test layer: Hardening/adversarial.
+// Test kind: Permanent.
+// What is under test:
+// An unknown type, unknown status name, or negative status number returns
+// ErrInputInvalid.
 func TestInvalidFilters(t *testing.T) {
 	homeDirectory := t.TempDir()
 	t.Setenv("HOME", homeDirectory)
@@ -37,7 +42,8 @@ func TestInvalidFilters(t *testing.T) {
 }
 
 // TestRefusedLocations verifies invariant #3: Refused locations.
-// Test class: Expanded. Test layer: Hardening/adversarial.
+// Test class: Expanded.
+// Test layer: Hardening/adversarial.
 // Test kind: Permanent.
 // What is under test:
 // Locating action 0, action -4, and action 1 under the status filter
@@ -68,7 +74,12 @@ func TestRefusedLocations(t *testing.T) {
 }
 
 // FuzzEmptyPages verifies invariant #2: Bounded pages.
-// Test class: Expanded. Test layer: Fuzzing. Test kind: Permanent.
+// Test class: Expanded.
+// Test layer: Fuzzing.
+// Test kind: Permanent.
+// What is under test:
+// For any requested page and size, an empty history returns page one with no actions
+// or error. The page size is between 1 and 100 and equals 20 for a nonpositive size.
 func FuzzEmptyPages(f *testing.F) {
 	f.Add(0, 0)
 	f.Add(math.MaxInt, math.MaxInt)
@@ -77,7 +88,8 @@ func FuzzEmptyPages(f *testing.F) {
 }
 
 // FuzzAbsentLocations checks invariant #4: Absent locations.
-// Test class: Expanded. Test layer: Fuzzing.
+// Test class: Expanded.
+// Test layer: Fuzzing.
 // Test kind: Permanent.
 // What is under test:
 // With an empty history, locating any ID under any type filter, status filter,
@@ -90,6 +102,8 @@ func FuzzAbsentLocations(f *testing.F) {
 	f.Fuzz(checkAbsentLocation)
 }
 
+// checkAbsentLocation uses an empty test home and checks that locating the ID yields an
+// empty location for the supplied filters and page size.
 func checkAbsentLocation(t *testing.T, actionID int64, actionType, status string, pageSize int) {
 	t.Helper()
 	homeDirectory := t.TempDir()
@@ -108,6 +122,8 @@ func checkAbsentLocation(t *testing.T, actionID int64, actionType, status string
 	}
 }
 
+// checkEmptyPage lists an empty history for the supplied page number and size and
+// checks the page bounds and default size.
 func checkEmptyPage(t *testing.T, requestedPage, requestedSize int) {
 	t.Helper()
 	homeDirectory := t.TempDir()

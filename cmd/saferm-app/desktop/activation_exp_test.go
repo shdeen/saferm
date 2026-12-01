@@ -42,6 +42,8 @@ func FuzzDiagnosticText(f *testing.F) {
 	f.Fuzz(checkDiagnosticText)
 }
 
+// checkReviewID checks that a positive decimal ID selects its action and that an
+// invalid ID produces an empty activation.
 func checkReviewID(t *testing.T, argument string) {
 	t.Helper()
 
@@ -61,6 +63,8 @@ func checkReviewID(t *testing.T, argument string) {
 	}
 }
 
+// checkDiagnosticText checks that formatting and parsing a launch with the given
+// nonempty diagnostic preserves its action ID and failure message.
 func checkDiagnosticText(t *testing.T, diagnostic string) {
 	t.Helper()
 

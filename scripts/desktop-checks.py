@@ -1,26 +1,18 @@
 #!/usr/bin/env python3
-"""Permanent desktop checks: the history list's order, pages, and status filter; approval,
-denial, and restore from the list; permanent deletion of checked records; history
-cleanup; the retention setting with the configuration reset; the fields and disclosed
-details of a history record; the record that a launch names; the delete and move forms;
-replacement consent for a move and a restore, with a protected occupant; launches that
-carry a linked decision or a failed decision; results that history could not record;
-failures reported from Settings and Help; the list limit and notification settings;
-the version with the documentation address; the layout of the history list, its paths,
-and its controls; the sidebar's creation controls; disclosed details; focus indicators;
-the creation forms; the color scheme of the dialogs; and the license of the bundled typeface.
+"""Run the permanent desktop checks against the SafeRM frontend and its Go services.
 
-Drives the real frontend of saferm-app in a browser, against the app's own Go services.
-The app is built with Wails' server mode (go build -tags server ./cmd/saferm-app after the
-frontend is built), which serves that frontend over HTTP. Records are prepared and
-inspected with the saferm command. Each case uses its own home directory inside the
-supplied test directory, which the caller keeps for inspection and cleanup.
+- History order, pagination, filters, action details, and selection of an action at launch.
+- Approval, denial, restore, purge, cleanup, and consent to replace a protected occupant.
+- Linked and failed decisions at launch, history recording failures, and errors from
+  Settings and Help.
+- Configuration reset, retention, list limits, notifications, version, and the documentation URL.
+- The layout of history, paths, sidebar controls, and creation forms, along with keyboard
+  focus, dialog colors, and the bundled font license.
 
-Needs Python 3.11 or newer, the Python package playwright in the version that
-scripts/requirements.txt names, and the Chromium that the package installs.
-`wails3 task test:desktop` builds both binaries, installs the package into a virtual
-environment outside the checkout, has it install Chromium into Playwright's per-user
-browser cache, and runs this script.
+Each case uses the CLI to prepare or inspect records in its own test home and a browser
+to operate the desktop app over HTTP. The caller retains the supplied test directory.
+With Python 3.11 or newer, `wails3 task test:desktop` builds the CLI and server-mode
+app, installs Playwright and Chromium, and runs these checks.
 
 Usage: desktop-checks.py <server-mode saferm-app> <saferm> <new test directory> <document>
 """
@@ -41,19 +33,26 @@ import urllib.request
 
 from playwright.sync_api import expect, sync_playwright
 
+# Checkout containing the frontend labels, CLI messages, and bundled font license.
 REPOSITORY = Path(__file__).resolve().parents[1]
+# Address that Learn More must pass to the system opener.
 DOCUMENTATION_ADDRESS = 'https://saferm.app/docs'
 
-# The CLI checks supply the occupant's contents, the catalog's restore notice, and the notification listener's check.
+# Shared helpers from the CLI checks.
+# - cli_checks_spec locates the CLI checks beside this script.
+# - cli_baseline provides occupant contents, restore messages, and notification checks.
 cli_checks_spec = importlib.util.spec_from_file_location('cli_baseline', Path(__file__).with_name('cli-checks.py'))
 cli_baseline = importlib.util.module_from_spec(cli_checks_spec)
 cli_checks_spec.loader.exec_module(cli_baseline)
 
 
 class Desktop:
-    """The two binaries, the test directory, the browser, and the copy that the cases share."""
+    """Share the app and CLI executables, source document, browser, and display labels across desktop
+    checks."""
 
     def __init__(self, application, command, directory, document, browser):
+        """Create the test directory and store the resolved executable and document paths, browser,
+        and application messages."""
         self.application = str(Path(application).resolve(strict=True))
         self.command = str(Path(command).resolve(strict=True))
         self.directory = Path(directory).resolve()
@@ -64,13 +63,15 @@ class Desktop:
         self.catalog = tomllib.loads((REPOSITORY / 'internal' / 'appstrings' / 'app-strings.toml').read_text())
 
     def make_home(self, name):
+        """Create and return a named test home under the desktop test directory."""
         return Home(self, name)
 
 
 class Home:
-    """One home directory with its own configuration, history, and running app."""
+    """Manage the app process and browser pages for one test home."""
 
     def __init__(self, desktop, name):
+        """Create the named home under the desktop test directory and prepare its process environment."""
         self.desktop = desktop
         self.directory = desktop.directory / name
         self.directory.mkdir()
@@ -80,9 +81,11 @@ class Home:
         self.pages = []
 
     def __enter__(self):
+        """Return this test home for use inside the context."""
         return self
 
     def __exit__(self, *_exception):
+        """Close this home's browser pages and stop its app process when the context ends."""
         self.close()
 
     def close(self):
@@ -96,8 +99,9 @@ class Home:
             self.process = None
 
     def run_saferm(self, *arguments, answer='', exit_code=0):
-        """Run the saferm command with --json in this home and return what it printed, parsed.
-        A result that holds one action and nothing else is returned as that action."""
+        """Run a JSON command in this home with the supplied answer and check its exit code. Return
+        the decoded output, the action for a result containing only one action, or None for empty
+        output."""
         process = subprocess.run([self.desktop.command, arguments[0], '--json', *arguments[1:]],
                                  env=self.environment, input=answer, capture_output=True, text=True, timeout=10)
         assert process.returncode == exit_code, (arguments, process.returncode, process.stdout, process.stderr)
@@ -109,15 +113,20 @@ class Home:
         return printed_result
 
     def view(self, action_id):
+        """Return the action that the CLI reads from this home's history for the given ID."""
         return self.run_saferm('view', str(action_id))
 
     def copy_document(self, name):
+        """Copy the shared document to the named path under this home, create its parents, and return
+        the copy's path."""
         source = self.directory / name
         source.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(self.desktop.document, source)
         return source
 
     def configure(self, review, extra_settings=''):
+        """Write the supplied review patterns, the home's trash path, and any extra settings to its
+        configuration file."""
         settings_directory = self.directory / '.saferm'
         settings_directory.mkdir(exist_ok=True)
         (settings_directory / 'config.toml').write_text(
@@ -125,10 +134,12 @@ class Home:
             + 'require-review = ' + json.dumps([str(pattern) for pattern in review]) + '\n' + extra_settings)
 
     def find_trash_item(self, action):
+        """Return the path under this home's test trash directory for the action's trash ID."""
         return self.directory / 'trash' / action['trashID']
 
     def open(self, *launch_arguments):
-        """Start the app in this home with the launch arguments and return a browser page that shows it."""
+        """Launch the app in this home with the supplied arguments and send its output to the home
+        log. Open and track a browser page, then return it once the refresh control is visible."""
         with socket.socket() as free_port:
             free_port.bind(('127.0.0.1', 0))
             port = free_port.getsockname()[1]
@@ -145,8 +156,7 @@ class Home:
 
 
 def poll(seconds=10):
-    """Yield once per turn until the seconds have passed, pausing between turns. A caller
-    breaks out of its loop when what it waits for has happened."""
+    """Yield until the time limit expires, pausing briefly between attempts."""
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         yield
@@ -154,6 +164,7 @@ def poll(seconds=10):
 
 
 def wait_for_frontend(address):
+    """Request the supplied address until the app responds with HTTP 200 or the wait times out."""
     for _attempt in poll():
         try:
             with urllib.request.urlopen(address, timeout=1) as response:
@@ -174,6 +185,7 @@ def wait_for_status(home, action_id, status):
 
 
 def wait_for_listed(home, action_ids):
+    """Wait until the CLI lists exactly the supplied action IDs in order, or fail on timeout."""
     for _attempt in poll():
         if [action['id'] for action in home.run_saferm('list')] == action_ids:
             return
@@ -181,6 +193,7 @@ def wait_for_listed(home, action_ids):
 
 
 def wait_for_setting(home, setting_name, value):
+    """Wait until the CLI reports the supplied value for the named setting, or fail on timeout."""
     for _attempt in poll():
         if home.run_saferm('config')[setting_name] == value:
             return
@@ -188,6 +201,7 @@ def wait_for_setting(home, setting_name, value):
 
 
 def wait_for_file_text(file_path, text):
+    """Wait for the file at the supplied path to contain exactly the given text, or fail on timeout."""
     for _attempt in poll():
         if file_path.read_text() == text:
             return
@@ -195,23 +209,26 @@ def wait_for_file_text(file_path, text):
 
 
 def format_text(template, **values):
+    """Return the template text with named placeholders replaced by the supplied values."""
     for name, value in values.items():
         template = template.replace('{' + name + '}', str(value))
     return template
 
 
 def find_row(page, labels, action_id):
-    """The history row of one record, found by the ID in the row's first cell."""
+    """Return the history table row locator whose first cell contains the given action ID."""
     return page.get_by_role('row').filter(has=page.locator('td:first-child:text-is("' + str(action_id) + '")'))
 
 
 def list_shown_ids(page):
-    """The IDs that the history rows show, in the order of the rows."""
+    """Return the numeric action IDs from the visible history table in display order."""
     first_cells = page.get_by_role('table').locator('tbody tr > td:first-child').all_inner_texts()
     return [int(cell_text) for cell_text in first_cells if cell_text.strip().isdigit()]
 
 
 def list_order_and_pages(desktop):
+    """Check the order and ranges of two history pages and verify that filtering by pending status
+    resets the list to the matching page."""
     labels = desktop.labels
     with desktop.make_home('list-order') as home:
         home.configure([])
@@ -235,6 +252,8 @@ def list_order_and_pages(desktop):
 
 
 def decisions_from_list(desktop):
+    """Approve and deny pending deletes from the history list, then check the resulting files, trash,
+    and displayed statuses."""
     labels = desktop.labels
     with desktop.make_home('decisions') as home:
         approved_source, denied_source = home.copy_document('approved-document'), home.copy_document('denied-document')
@@ -256,6 +275,8 @@ def decisions_from_list(desktop):
 
 
 def restore_from_list(desktop):
+    """Restore a deleted file from the history list and verify its contents at the original path and
+    its displayed status."""
     labels = desktop.labels
     with desktop.make_home('restore') as home:
         home.configure([])
@@ -272,6 +293,7 @@ def restore_from_list(desktop):
 
 
 def purge_checked(desktop):
+    """Confirm a purge from the toolbar and check that only the selected delete loses its trash item."""
     labels = desktop.labels
     with desktop.make_home('purge') as home:
         home.configure([])
@@ -289,6 +311,8 @@ def purge_checked(desktop):
 
 
 def history_cleanup(desktop):
+    """Run history cleanup from the desktop and verify that it removes an eligible record while
+    retaining the other action and its trash item."""
     labels = desktop.labels
     with desktop.make_home('cleanup') as home:
         home.configure([], 'retain-period = 0\n')
@@ -304,6 +328,8 @@ def history_cleanup(desktop):
 
 
 def retention_and_reset(desktop):
+    """Change the retention period in Settings, verify the review rule survives, and confirm that
+    resetting writes the built-in settings document."""
     labels = desktop.labels
     with desktop.make_home('settings') as home:
         home.configure(['*.pem'])
@@ -321,11 +347,12 @@ def retention_and_reset(desktop):
 
 
 def count_dialogs(page):
-    """The number of SafeRM dialogs that the page shows."""
+    """Return the number of dialogs that the page exposes to assistive technology."""
     return page.get_by_role('dialog').count()
 
 
 def find_details_control(page, labels, action_id):
+    """Return the locator for the details button labeled with the supplied action ID."""
     return page.get_by_role('button', name=labels['details'] + ' #' + str(action_id), exact=True)
 
 
@@ -338,6 +365,7 @@ def open_creation_form(page, labels, operation_type):
 
 
 def fill_form(dialog, labels, source, reason, destination=None):
+    """Fill the operation dialog with the source and reason, and fill the destination when supplied."""
     dialog.get_by_role('textbox', name=labels['source']).fill(str(source))
     if destination is not None:
         dialog.get_by_role('textbox', name=labels['destination']).fill(str(destination))
@@ -345,8 +373,7 @@ def fill_form(dialog, labels, source, reason, destination=None):
 
 
 def run_service(page, request):
-    """Carry the request out through the operation service of the app that the page shows,
-    and return the service's response: the result, the error text, and the outcome."""
+    """Submit the request through the page's operation service and return its response."""
     return page.evaluate(
         "async request => (await import('/wails/runtime.js')).Call.ByName('main.OperationService.Run', request)", request)
 
@@ -361,7 +388,8 @@ def wait_for_record(home, action_id):
 
 
 def listen_for_notifications(home):
-    """Open a listener in place of SafeRM Notify and publish its endpoint in the home."""
+    """Open a local notification listener, write its address and token to the test home, and return
+    the listening socket."""
     listener = socket.socket()
     listener.bind(('127.0.0.1', 0))
     listener.listen()
@@ -371,7 +399,8 @@ def listen_for_notifications(home):
 
 
 def history_rows(desktop):
-    # Each row shows its record's ID, both ends of a move with their folders, reason, status, and requester, and the list discloses a record's review rule and description.
+    """Check the fields shown for moves and deletes, then expand individual records to verify their
+    review rule or description."""
     labels = desktop.labels
     with desktop.make_home('history-rows') as home:
         home.configure([])
@@ -405,7 +434,9 @@ def history_rows(desktop):
 
 
 def review_launch(desktop):
-    # Kind: permanent. A launch that names a record shows that record's page with its row in focus; a missing record is named.
+    """Launch the app with an action ID and check that it focuses the record on its page or names the
+    missing ID in a dialog."""
+    # Kind: permanent.
     labels = desktop.labels
     with desktop.make_home('review-launch') as home:
         home.configure([])
@@ -427,7 +458,9 @@ def review_launch(desktop):
 
 
 def request_forms(desktop):
-    # Kind: permanent. Each form starts blank, needs its inputs, and records a request from the desktop with its own type.
+    """Submit and cancel desktop requests to check required fields, saved GUI requester details, file
+    contents, and selection after the form closes."""
+    # Kind: permanent.
     labels = desktop.labels
     with desktop.make_home('request-forms') as home:
         home.configure([])
@@ -476,7 +509,9 @@ def request_forms(desktop):
 
 
 def move_replacement(desktop):
-    # Kind: permanent. A move to an occupied path asks one question in place of the form; Yes keeps the occupant in trash.
+    """Submit a move to an occupied path, confirm its single prompt, and verify that the original
+    occupant is recoverable."""
+    # Kind: permanent.
     labels = desktop.labels
     with desktop.make_home('move-replacement') as home:
         home.configure([])
@@ -502,7 +537,9 @@ def move_replacement(desktop):
 
 
 def restore_replacement(desktop):
-    # Kind: permanent. A restore to an occupied path asks one question that names the path once; No changes nothing, Yes replaces.
+    """Cancel and then confirm a restore over an occupant. Check the single prompt, file contents, and
+    recovery of the replaced occupant."""
+    # Kind: permanent.
     labels = desktop.labels
     with desktop.make_home('restore-replacement') as home:
         home.configure([])
@@ -532,7 +569,9 @@ def restore_replacement(desktop):
 
 
 def restore_protected_occupant(desktop):
-    # Kind: permanent. A protected occupant gives one notice with the pending delete and its rule, and no notification.
+    """Restore over a protected occupant and check the notice, notification suppression, and the files
+    after approval or denial of the pending delete."""
+    # Kind: permanent.
     labels = desktop.labels
     for decision in ('approve', 'deny'):
         with desktop.make_home('restore-protected-' + decision) as home:
@@ -578,8 +617,8 @@ def restore_protected_occupant(desktop):
 
 
 def record_linked_pair(home, protects_source=False):
-    """Record a move that waits for the pending delete of its protected occupant, and return both.
-    With protects_source, a review rule also holds the move's own source."""
+    """Create a move blocked by the pending delete of its occupant, optionally protecting the source
+    as well. Return the source path, occupant path, move record, and delete record in that order."""
     source, occupant_path = home.copy_document('moving-document'), home.directory / 'occupied-document'
     occupant_path.write_bytes(cli_baseline.occupant_bytes())
     home.configure([occupant_path, source] if protects_source else [occupant_path])
@@ -588,7 +627,9 @@ def record_linked_pair(home, protects_source=False):
 
 
 def linked_decision_launch(desktop):
-    # Kind: permanent. A launch with a decision that needs consent shows one question; only Yes carries out both decisions. When the occupying delete was decided since, the launch asks nothing.
+    """Open the app with a linked decision and check confirmation, cancellation, an already decided
+    blocker, and unreadable history."""
+    # Kind: permanent.
     labels = desktop.labels
     for answer in ('confirm', 'cancel'):
         with desktop.make_home('linked-launch-' + answer) as home:
@@ -650,7 +691,9 @@ def linked_decision_launch(desktop):
 
 
 def failed_decision_launch(desktop):
-    # Kind: permanent. A launch that reports a failed decision shows one message with its ID, diagnostic, and partial result, and runs nothing; the same holds when its record is gone.
+    """Open a failed decision with a partial result and check that one dialog reports it without
+    repeating the decision, including when the requested ID is missing."""
+    # Kind: permanent.
     labels = desktop.labels
     with desktop.make_home('failed-launch') as home:
         source, occupant_path, moved_action, occupying_delete = record_linked_pair(home)
@@ -682,7 +725,9 @@ def failed_decision_launch(desktop):
 
 
 def unrecorded_failures(desktop):
-    # Kind: permanent. A restore whose occupant went to trash, and a move that was carried out, but which history could not record, show the failure and where the item is, and no ID.
+    """Reject a history insert during restore or move and check that the desktop reports the file's
+    actual location and the recording failure."""
+    # Kind: permanent.
     labels = desktop.labels
     unrecorded_line = format_text(labels['unrecordedAction'], status=labels['status']['completed'])
     with desktop.make_home('unrecorded-restore') as home:
@@ -728,7 +773,9 @@ def unrecorded_failures(desktop):
 
 
 def reported_failures(desktop):
-    # Kind: permanent. A settings save that fails after Settings was left, and a documentation address that cannot be opened, each show one message.
+    """Check that a failed settings save remains visible after navigation and that a failed attempt to
+    open the documentation produces one error dialog."""
+    # Kind: permanent.
     labels = desktop.labels
     with desktop.make_home('reported-failures') as home:
         home.configure([])
@@ -756,7 +803,9 @@ def reported_failures(desktop):
 
 
 def command_line_settings(desktop):
-    # Kind: permanent. Settings shows and saves the list limit and the command-line notification setting, zero and off included.
+    """Change the list limit and CLI notification setting in the desktop, then verify their saved
+    values through the CLI and after a reload."""
+    # Kind: permanent.
     labels = desktop.labels
     with desktop.make_home('command-line-settings') as home:
         home.configure([])
@@ -779,7 +828,9 @@ def command_line_settings(desktop):
 
 
 def version_and_documentation(desktop):
-    # Kind: permanent. Help shows the version that the command line reports, and Learn More hands the documentation address to the system.
+    """Compare the Help version with CLI output and check that Learn More passes the documentation
+    address to the system opener."""
+    # Kind: permanent.
     labels = desktop.labels
     with desktop.make_home('help') as home:
         home.configure([])
@@ -805,13 +856,16 @@ def version_and_documentation(desktop):
     print('PASS: Help shows the build version, and Learn More hands over the documentation address and keeps the page')
 
 
-# The window sizes that the design is accepted at: the size the app starts with, and its minimum.
+# Desktop layout checks use these dimensions, color schemes, and example paths.
+# - WINDOW_SIZES gives the startup and minimum window dimensions in CSS pixels.
+# - COLOR_SCHEMES lists the two appearances under test.
+# - LONG_NAME exceeds the available column width.
+# - LONG_PARENT is the parent directory that a shortened path must still display.
+# - DEEP_FOLDERS supplies a path long enough to require shortening at either window size.
 WINDOW_SIZES = {'start': (1220, 820), 'minimum': (780, 580)}
 COLOR_SCHEMES = ('light', 'dark')
 LONG_NAME = 'a-name-wider-than-any-column-' * 6 + 'end.log'
 LONG_PARENT = 'exported-spreadsheets-and-charts'
-# Nested folders whose names together are wider than the path column at every accepted window size,
-# so that a path under them is shortened whatever the length of the test directory's own path.
 DEEP_FOLDERS = '/'.join(['client-engagements-of-the-northern-region', 'fiscal-year-2026', 'quarterly-reviews-and-forecasts',
                          'supporting-material-for-the-board', 'exported-working-papers'] * 2)
 # The most key presses that a walk through every control of a page may take.
@@ -828,7 +882,8 @@ def show_window(page, size_name, color_scheme):
 
 
 def measure_box(element_locator):
-    """The position and size of the one element that the locator finds."""
+    """Return the bounding box of the single element matched by the locator, failing if it has no
+    layout box."""
     expect(element_locator).to_have_count(1)
     element_box = element_locator.bounding_box()
     assert element_box, 'the element is not laid out'
@@ -836,22 +891,26 @@ def measure_box(element_locator):
 
 
 def read_style(element_locator, property_name):
+    """Return the element's computed value for the named CSS property."""
     return element_locator.evaluate('(element, name) => getComputedStyle(element)[name]', property_name)
 
 
 def read_color(color_text):
-    """The red, green, blue, and alpha of a computed color."""
+    """Return the three RGB channels and alpha value parsed from the computed color text, using full
+    opacity when alpha is omitted."""
     channels = [float(channel) for channel in re.findall(r'[\d.]+', color_text)]
     return channels[:3], (channels[3] if len(channels) > 3 else 1.0)
 
 
 def relative_luminance(color_channels):
-    """The relative luminance of an opaque color, as WCAG defines it."""
+    """Return the relative luminance of the supplied red, green, and blue channels."""
     linear_channels = [(channel / 255) / 12.92 if channel / 255 <= 0.03928 else (((channel / 255) + 0.055) / 1.055) ** 2.4 for channel in color_channels]
     return 0.2126 * linear_channels[0] + 0.7152 * linear_channels[1] + 0.0722 * linear_channels[2]
 
 
 def contrast_ratio(first_color_text, second_color_text):
+    """Return the contrast ratio of the two computed CSS colors, raising an assertion if either is
+    translucent."""
     first_color, first_alpha = read_color(first_color_text)
     second_color, second_alpha = read_color(second_color_text)
     assert first_alpha == 1.0 and second_alpha == 1.0, ('a color is not opaque', first_color_text, second_color_text)
@@ -879,7 +938,7 @@ FITS_SIDEWAYS = '''element => {
   return true;
 }'''
 
-# Whether the element's text is drawn, as opposed to being kept for assistive technology alone in a clipped box.
+# Whether the element's innermost first child has a box wider and taller than two pixels.
 TEXT_IS_SHOWN = '''element => {
   let holder = element;
   while (holder.firstElementChild) holder = holder.firstElementChild;
@@ -887,7 +946,7 @@ TEXT_IS_SHOWN = '''element => {
   return holderBox.width > 2 && holderBox.height > 2;
 }'''
 
-# Whether the page is no larger than the window, so that only the list scrolls inside it.
+# Whether the document fits within the viewport in both dimensions.
 WINDOW_HOLDS_PAGE = '''() => {
   const page = document.documentElement;
   return page.scrollHeight <= window.innerHeight && page.scrollWidth <= window.innerWidth;
@@ -923,16 +982,18 @@ FOCUSED_CONTROL = '''() => {
 }'''
 
 
-# The class of each button that has neither an accessible name nor text.
+# CSS classes of buttons that have neither an aria-label nor nonblank rendered text.
 NAMELESS_BUTTONS = '''() => [...document.querySelectorAll('button')]
   .filter(button => !(button.getAttribute('aria-label') || button.innerText.trim()))
   .map(button => button.className)'''
 
 
 def read_focused_control(page):
-    """Return what identifies the focused control, after checking that its focus indicator
-    is at least 2 pixels thick, has a contrast of at least 3 to 1 against the surface
-    behind it, and is inside the window. Return None when no control has focus."""
+    """Return the focused control's name, or None when the page itself has focus.
+
+    Check that the control is visible and uncovered and that its outline is at least
+    two pixels wide with a contrast ratio of at least 3:1 against the surface behind it.
+    """
     focused_control = page.evaluate(FOCUSED_CONTROL)
     if focused_control['isPage']:
         return None
@@ -972,13 +1033,14 @@ def tab_around(page, key_name='Tab'):
 
 
 def expect_tooltip(page, tooltip_text):
-    """One tooltip is shown, and it holds the text. A tooltip that is closing is waited out."""
+    """Wait until exactly one tooltip is present and the tooltip with the supplied name is visible."""
     expect(page.get_by_role('tooltip', name=tooltip_text, exact=True)).to_be_visible()
     expect(page.get_by_role('tooltip')).to_have_count(1)
 
 
 def assert_tooltip(page, named_control, tooltip_text):
-    """The control shows the text in a tooltip under the pointer and on keyboard focus."""
+    """Hover over and focus the control to check its tooltip text. Press Escape and check that the
+    tooltip closes."""
     named_control.hover()
     expect_tooltip(page, tooltip_text)
     page.mouse.move(0, 0)
@@ -991,6 +1053,7 @@ def assert_tooltip(page, named_control, tooltip_text):
 
 
 def assert_inside_window(page, element_locator):
+    """Check that the element's bounding box fits within the page viewport."""
     element_box = measure_box(element_locator)
     window_width, window_height = page.viewport_size['width'], page.viewport_size['height']
     assert element_box['x'] >= 0 and element_box['x'] + element_box['width'] <= window_width + 0.5, (element_box, window_width)
@@ -998,7 +1061,8 @@ def assert_inside_window(page, element_locator):
 
 
 def record_surface(page, surfaces, dialog_name, dialog, text_holder):
-    """Check that the dialog is inside the window and that the text is readable on its surface, and add the surface to the ones seen for the dialog."""
+    """Check dialog bounds, button names, and text contrast, then add the background color to the
+    caller's set for this dialog name."""
     expect(dialog).to_be_visible()
     assert_inside_window(page, dialog)
     assert page.evaluate(NAMELESS_BUTTONS) == [], ('a button has no name while a dialog is open', dialog_name, page.evaluate(NAMELESS_BUTTONS))
@@ -1027,14 +1091,16 @@ def seed_history(home):
 
 
 def format_request_time(page, action):
-    """The date and the time of the action's request, as the app's locale prints them."""
+    """Return the action's creation date and time as two strings formatted in the browser's locale."""
     return page.evaluate(
         "stamp => [new Date(stamp).toLocaleDateString(undefined, {dateStyle: 'medium'}), new Date(stamp).toLocaleTimeString(undefined, {timeStyle: 'short'})]",
         action['createdAt'])
 
 
 def list_columns(desktop):
-    # Kind: permanent. The list starts at the top of its pane; each row has a two-line date in a cell of its own, at one horizontal position; the type, requester, and status each have their place; headings line up with their values.
+    """Check the positioning, labels, and contents of the history columns at both window sizes in each
+    color scheme."""
+    # Kind: permanent.
     labels = desktop.labels
     with desktop.make_home('list-columns') as home:
         records = seed_history(home)
@@ -1100,7 +1166,9 @@ FIRST_LINE_TOP = '''element => {
 
 
 def id_column(desktop):
-    # Kind: permanent. A row begins with its record's ID as a number alone, in a column before the request date, level with the date and readable in both schemes; the column has a programmatic name.
+    """Check that the first column shows the numeric action ID and that it remains aligned and
+    readable across row states and color schemes."""
+    # Kind: permanent.
     labels = desktop.labels
     with desktop.make_home('id-column') as home:
         records = seed_history(home)
@@ -1140,7 +1208,9 @@ def id_column(desktop):
 
 
 def list_paths(desktop):
-    # Kind: permanent. A path is printed once, whole when it fits and otherwise as an ellipsis with its last directories; its parent and name stay entire and wrap when they must; focus and the pointer show the whole path; a move shows its direction on one line or stacked.
+    """Check path shortening, wrapping, whitespace, and full-path tooltips. Verify that move paths
+    show their direction at both window widths."""
+    # Kind: permanent.
     labels = desktop.labels
     with desktop.make_home('list-paths') as home:
         records = seed_history(home)
@@ -1229,7 +1299,9 @@ def list_paths(desktop):
 
 
 def list_controls(desktop):
-    # Kind: permanent. Row controls are icon buttons of one size with tooltips, in the order Approve, Deny, details; they end at one position; nothing overflows or overlaps; permanent deletion sits in the toolbar with its count; the checkbox shows its state.
+    """Check the order, size, alignment, and tooltips of history controls, and verify that the purge
+    button shows the selection count and fits the toolbar."""
+    # Kind: permanent.
     labels = desktop.labels
     with desktop.make_home('list-controls') as home:
         home.configure([])
@@ -1304,7 +1376,9 @@ def list_controls(desktop):
 
 
 def sidebar_creation(desktop):
-    # Kind: permanent. In the collapsed sidebar, the controls for the list, history cleanup, help, the color scheme, and settings show their names in tooltips; with rows checked, starting a delete from the sidebar opens a blank form and the rows stay checked.
+    """Check the collapsed sidebar tooltips and verify that opening and canceling a blank delete form
+    preserves selected actions."""
+    # Kind: permanent.
     labels = desktop.labels
     with desktop.make_home('sidebar-creation') as home:
         records = seed_history(home)
@@ -1359,7 +1433,9 @@ SYMBOL_MIDDLE = "control => { const symbolBox = control.firstElementChild.getBou
 
 
 def new_operation_control(desktop):
-    # Kind: permanent. The sidebar has one control for a new operation between the logo and the navigation; the wide sidebar prints its name and the collapsed sidebar shows it in a tooltip; every sidebar control has one layout.
+    """Check the position, label, and icon alignment of the New operation control in the expanded and
+    collapsed sidebar."""
+    # Kind: permanent.
     labels = desktop.labels
     with desktop.make_home('new-operation-control') as home:
         home.configure([])
@@ -1394,7 +1470,9 @@ def new_operation_control(desktop):
 
 
 def new_operation_group(desktop):
-    # Kind: permanent. The control opens in place: Delete… and Move… appear in rows beneath it, above the navigation; the control or Escape closes them; the keyboard alone reaches a blank form, and a canceled form returns focus to the control.
+    """Open the operation commands with the pointer and keyboard. Check their placement and focus when
+    the group closes or a blank form is canceled."""
+    # Kind: permanent.
     labels = desktop.labels
     with desktop.make_home('new-operation-group') as home:
         home.configure([])
@@ -1480,7 +1558,9 @@ def new_operation_group(desktop):
 
 
 def open_group_closes(desktop):
-    # Kind: permanent. The open group of New operation closes when a gesture of the pointer outside it ends, and a click still acts on the control it lands on; it closes as well when keyboard focus leaves it.
+    """Check that leaving the operation group by pointer, touch, or keyboard closes it and still
+    activates the intended control."""
+    # Kind: permanent.
     labels = desktop.labels
     with desktop.make_home('open-group-closes') as home:
         records = seed_history(home)
@@ -1547,7 +1627,9 @@ def open_group_closes(desktop):
 
 
 def record_details(desktop):
-    # Kind: permanent. Details are disclosed in a row of their own under their record, from the position of the paths to the right edge, and a long diagnostic wraps inside the list.
+    """Expand and collapse a failed action and check that its diagnostic wraps in a readable row
+    directly beneath the action."""
+    # Kind: permanent.
     labels = desktop.labels
     with desktop.make_home('record-details') as home:
         home.configure([])
@@ -1591,7 +1673,9 @@ def record_details(desktop):
 
 
 def focus_indicators(desktop):
-    # Kind: permanent. Every control that the keyboard reaches on the list, in both forms, in a question, and in a notice shows a focus indicator of at least 2 pixels with a contrast of at least 3 to 1, inside the window.
+    """Navigate the list and dialogs by keyboard to check focus order, visibility, outline thickness,
+    and contrast."""
+    # Kind: permanent.
     labels = desktop.labels
     with desktop.make_home('focus-indicators') as home:
         records = seed_history(home)
@@ -1651,7 +1735,9 @@ def focus_indicators(desktop):
 
 
 def creation_forms(desktop):
-    # Kind: permanent. A creation form has its close control in the top right corner, the source above the destination with a mark between them that stays when both are filled, and fits the minimum window.
+    """Check the size, field order, close button, and direction marker of the delete and move forms at
+    both window sizes."""
+    # Kind: permanent.
     labels = desktop.labels
     with desktop.make_home('creation-forms') as home:
         home.configure([])
@@ -1695,7 +1781,9 @@ def creation_forms(desktop):
 
 
 def dialogs_follow_scheme(desktop):
-    # Kind: permanent. Every dialog takes its surface and text from the color scheme with a contrast of at least 4.5 to 1, fits the minimum window, and a question holds its path once in an element of its own.
+    """Open the dialogs in both color schemes and check their bounds, text contrast, and background
+    colors. Check that the replacement question wraps the full path once."""
+    # Kind: permanent.
     labels = desktop.labels
     with desktop.make_home('dialog-schemes') as home:
         home.configure([])
@@ -1753,7 +1841,9 @@ def dialogs_follow_scheme(desktop):
 
 
 def typeface_license(desktop):
-    # Kind: permanent. The app carries the license of the typeface that it bundles: the copyright notice and the SIL Open Font License, as the repository holds them.
+    """Fetch the font license from the running app and verify its contents against the bundled license
+    and copyright notice."""
+    # Kind: permanent.
     license_file = REPOSITORY / 'frontend' / 'public' / 'licenses' / 'source-sans-3.txt'
     with desktop.make_home('typeface-license') as home:
         home.configure([])
@@ -1766,6 +1856,7 @@ def typeface_license(desktop):
 
 
 def open_browser(playwright):
+    """Launch Chromium and return the browser instance for the desktop checks."""
     return playwright.chromium.launch()
 
 

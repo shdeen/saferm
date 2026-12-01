@@ -7,6 +7,11 @@ import shutil
 
 
 def release_version(tag):
+    """Return the version from a release tag with a leading v.
+
+    Raise ValueError unless the tag contains three decimal components from 0 through
+    65535, each without leading zeros.
+    """
     if not re.fullmatch(r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', tag):
         raise ValueError(f'Expected a release tag such as v1.2.3; received {tag!r}')
     version = tag[1:]
@@ -17,6 +22,13 @@ def release_version(tag):
 
 
 def assemble(artifact_directory, release_directory, version, signed):
+    """Assemble the supplied release version, using signed macOS and Windows packages when requested.
+
+    Check that each source file exists before creating the release.
+
+    - Create the release directory and copy the native packages and installer scripts into it.
+    - Write a SHA-256 checksum for each copied file in the release checksum list.
+    """
     release_version('v' + version)
     asset_sources = {}
     for architecture in ['amd64', 'arm64']:

@@ -16,7 +16,10 @@ export function statusLabel(status: number, statuses: Record<string, number | un
   return appstrings.status[statusKey as keyof typeof appstrings.status] ?? statusKey;
 }
 
-/** Reports whether the action can be restored: it is completed or failed, and not in progress. */
+/**
+ * Reports whether the action is completed or failed and has no operation in progress, making
+ * Restore available.
+ */
 export function canRestore(action: Action, statuses: Record<string, number | undefined>) {
   return (
     !action.inProgress &&
@@ -24,7 +27,10 @@ export function canRestore(action: Action, statuses: Record<string, number | und
   );
 }
 
-/** Reports whether the action's item can be permanently deleted: it is a restorable delete. */
+/**
+ * Reports whether the action is a delete for which Restore is available, making it eligible
+ * for permanent deletion.
+ */
 export function canPurge(action: Action, statuses: Record<string, number | undefined>) {
   return action.type === 'delete' && canRestore(action, statuses);
 }

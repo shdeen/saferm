@@ -14,6 +14,9 @@ import (
 // TestLocalDelivery verifies invariant #1: Local delivery.
 // Test class: Expanded.
 // Test layer: Coverage.
+// What is under test:
+// Send delivers the requested ID to a running listener. After the listener
+// closes, Receive reports that it is closed.
 func TestLocalDelivery(t *testing.T) {
 	home := t.TempDir()
 
@@ -47,6 +50,9 @@ func TestLocalDelivery(t *testing.T) {
 // TestOptionalNotifier verifies invariant #2: Optional notifier.
 // Test class: Expanded.
 // Test layer: Coverage.
+// What is under test:
+// Send succeeds when the endpoint file is missing and when a saved endpoint
+// belongs to a listener that has closed.
 func TestOptionalNotifier(t *testing.T) {
 	home := t.TempDir()
 	if err := Send(t.Context(), home, 42); err != nil {

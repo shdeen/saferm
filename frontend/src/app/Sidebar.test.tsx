@@ -6,10 +6,16 @@ import { Sidebar } from './Sidebar';
 import { theme } from './theme';
 import { appstrings } from '../shared/text';
 
+/** Leaves the test view unchanged when the user selects navigation or history cleanup. */
 function ignoreSidebarCommand() {}
 
+/** Records the operation type selected from the sidebar. */
 const startOperation = vi.fn();
 
+/**
+ * Mounts the sidebar on the Operations section with the supplied busy state and returns the
+ * render result.
+ */
 function renderSidebar(busy = false) {
   return render(
     <MantineProvider env="test" theme={theme}>
@@ -24,17 +30,19 @@ function renderSidebar(busy = false) {
   );
 }
 
+/** Reads the color scheme applied to the document root. */
 function appliedColorScheme() {
   return document.documentElement.getAttribute('data-mantine-color-scheme');
 }
 
+/** Returns the source URLs of the sidebar’s compact and full logos. */
 function logoFiles(sidebar: HTMLElement) {
   return [...sidebar.querySelectorAll('picture source, picture img')].map(function logoFile(image) {
     return image.getAttribute('srcset') ?? image.getAttribute('src');
   });
 }
 
-/** Makes every media query of the window match or not, as a window narrow enough to collapse the sidebar does. */
+/** Makes the window’s media query stub return the supplied match result for every query. */
 function setMediaQueriesMatching(matches: boolean) {
   vi.mocked(window.matchMedia).mockImplementation(function matchMedia(query: string) {
     return {
@@ -46,6 +54,7 @@ function setMediaQueriesMatching(matches: boolean) {
   });
 }
 
+/** Unmounts the sidebar and clears the simulated media state, command history, and color scheme. */
 afterEach(function resetColorScheme() {
   cleanup();
   setMediaQueriesMatching(false);
@@ -93,6 +102,7 @@ describe('Sidebar logo', function logoTests() {
 });
 
 describe('Sidebar control for a new operation', function newOperationTests() {
+  /** Returns the sidebar button that reveals the delete and move commands. */
   function openingControl() {
     return screen.getByRole('button', { name: appstrings.newOperation });
   }
@@ -229,6 +239,7 @@ describe('Sidebar control for a new operation', function newOperationTests() {
 describe('Collapsed sidebar', function collapsedSidebarTests() {
   /** Milliseconds that outlast the delay before a tooltip opens. */
   const tooltipWait = 600;
+  /** Lists the sidebar buttons whose tooltips the collapsed-sidebar tests inspect. */
   const namedControls = [
     appstrings.newOperation,
     appstrings.operations,

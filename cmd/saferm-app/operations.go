@@ -15,15 +15,15 @@ const desktopRequester = "GUI"
 // OperationService lets the frontend run SafeRM operations and edit settings.
 type OperationService struct{}
 
-// Outcome names what became of a request that Run carried out.
+// Outcome identifies the result of a desktop request.
 type Outcome string
 
-// Outcomes of a request.
-//   - Completed: the request finished, or it looked something up
-//   - Confirmation: nothing changed, and Result.Confirmation holds the question to ask first
-//   - Pending: the request awaits a review decision: the delete or move that it asked for was saved pending, or its restore waits for the pending delete of the item at the original path
-//   - Canceled: the request was canceled before it finished
-//   - Failed: the request reported an error, which Result's actions and problems may accompany
+// Desktop request outcomes describe what the caller should display.
+//   - Completed: the request succeeded
+//   - Confirmation: the request needs an answer to the question in the result
+//   - Pending: the requested action or a deletion required for restore awaits review
+//   - Canceled: the request was canceled or its deadline expired
+//   - Failed: the request returned another error
 const (
 	Completed    Outcome = "completed"
 	Confirmation Outcome = "confirmation"
@@ -32,18 +32,21 @@ const (
 	Failed       Outcome = "failed"
 )
 
-// OperationResponse carries an operation's result together with its error
-// message, which is empty on success, and its outcome. A Go error return would
-// make Wails reject the call and discard the result.
+// OperationResponse contains the result of a desktop request, including partial results
+// on failure.
+// The list uses Go field names. JSON and TypeScript use lower camel case,
+// so Outcome becomes outcome.
+//   - Result: the data returned by the operation
+//   - Error: the error message, or an empty string on success
+//   - Outcome: the status of the request
 type OperationResponse struct {
 	Result  saferm.Result `json:"result"`
 	Error   string        `json:"error"`
 	Outcome Outcome       `json:"outcome"`
 }
 
-// Run carries out the request through saferm.Run, as the desktop request that
-// adaptRequest returns for it, and returns the result with any error as text
-// and with the outcome that nameOutcome returns.
+// Run submits a desktop copy of the request to saferm.Run and returns the operation
+// result, outcome, and any error message.
 func (*OperationService) Run(ctx context.Context, request *saferm.Request) OperationResponse {
 	result, err := saferm.Run(ctx, adaptRequest(request))
 
@@ -55,13 +58,9 @@ func (*OperationService) Run(ctx context.Context, request *saferm.Request) Opera
 	return response
 }
 
-// adaptRequest returns the request as the desktop carries it out, whatever
-// the supplied request says about these:
-//   - it is not a command-line request and is not forced, so a replacement always returns its question
-//   - a restore is a foreground restore, because the GUI shows the restore's outcome itself
-//   - a delete or move has the requester GUI and no description
-//
-// It returns nil for a nil request.
+// adaptRequest returns a copy with the command-line and force options cleared. It marks
+// only restores as foreground requests and assigns GUI as requester with an empty
+// description for deletes and moves. It returns nil for a nil request.
 func adaptRequest(request *saferm.Request) *saferm.Request {
 	if request == nil {
 		return nil
@@ -77,13 +76,12 @@ func adaptRequest(request *saferm.Request) *saferm.Request {
 	return &desktopRequest
 }
 
-// nameOutcome names what became of a request, given the result and the
-// error that saferm.Run returned for it:
-//   - without an error, a delete or move whose own action was saved pending is Pending, and every other request is Completed
-//   - an error that is only the wait for a question, with that question in the result, is Confirmation
-//   - an error that is only a restore's wait for a pending delete is Pending
-//   - an error that is only a cancellation is Canceled
-//   - every other error is Failed, also when it joins another cause to one of those three
+// nameOutcome returns Pending for a successful delete or move if its first action is
+// pending and Completed for other successful requests. It returns Failed on error
+// with three exceptions.
+//   - It returns Confirmation for ErrConfirmation alone when the result contains a question.
+//   - It returns Pending for ErrRestorePending alone.
+//   - It returns Canceled when every cause indicates cancellation or deadline expiry.
 func nameOutcome(request *saferm.Request, result saferm.Result, runErr error) Outcome {
 	switch {
 	case runErr == nil:

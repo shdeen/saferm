@@ -11,32 +11,28 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// reviewEvent is emitted to the frontend each time another launch activates
-// this instance.
+// reviewEvent tells the frontend that another launch activated this instance.
 const reviewEvent = "saferm:review"
 
-// failureEvent is emitted to the frontend with the text of an error that a
-// menu command met.
+// failureEvent carries a menu command’s error message to the frontend.
 const failureEvent = "saferm:failure"
 
 // documentationURL is the address of the SafeRM documentation.
 const documentationURL = "https://saferm.app/docs"
 
-// WindowService holds what a launch asked the application to show, and gives
-// the frontend the build's version and the documentation.
+// WindowService gives the frontend access to pending review requests, the build
+// version, and the documentation.
 type WindowService struct {
 	// window is the application window, which a launch shows and focuses.
 	window *application.WebviewWindow
 	// mutex guards activation.
 	mutex sync.Mutex
-	// activation is what the most recent launch asked the frontend to show and
-	// the frontend has yet to take.
+	// activation is the latest review request that TakeReview has yet to consume.
 	activation desktop.Activation
 }
 
-// TakeReview returns what the most recent launch asked the frontend to show,
-// or the empty activation when there is nothing. It clears that activation, so
-// the next call returns the empty one.
+// TakeReview returns and clears the window service’s pending activation. It returns an
+// empty activation when none is waiting.
 func (service *WindowService) TakeReview() desktop.Activation {
 	service.mutex.Lock()
 	defer service.mutex.Unlock()
@@ -47,8 +43,8 @@ func (service *WindowService) TakeReview() desktop.Activation {
 	return activation
 }
 
-// Version returns the version of the running build, as release.Version
-// returns it, or the catalog's unset marker for a build that carries none.
+// Version returns the running build’s version or the display marker for an unset
+// version.
 func (*WindowService) Version() string {
 	if version := release.Version(); version != "" {
 		return version
@@ -66,15 +62,14 @@ func (*WindowService) OpenDocumentation() error {
 	return nil
 }
 
-// formatAbout returns the text that About SafeRM shows under the
-// application's name: the version that Version returns, once.
+// formatAbout returns the version text for the About SafeRM dialog.
 func (service *WindowService) formatAbout() string {
 	return fmt.Sprintf(appstrings.Text("about.version"), service.Version())
 }
 
-// learnMore handles a click on the Learn More menu item by opening the
-// documentation. It logs a failure to open it and emits failureEvent with the
-// failure's text, so that the frontend shows it.
+// learnMore opens the documentation when the user selects Learn More.
+// If it cannot open the documentation, it logs the error and sends its message
+// to the frontend.
 func (service *WindowService) learnMore(_ *application.Context) {
 	if err := service.OpenDocumentation(); err != nil {
 		desktop.LogError(err)
@@ -82,11 +77,10 @@ func (service *WindowService) learnMore(_ *application.Context) {
 	}
 }
 
-// activate handles another launch of the application, given that launch's
-// command line. It performs the following:
-//   - replaces the activation with the one that the launch names; a launch that names no action leaves an activation that the frontend has yet to take
-//   - shows and focuses the window
-//   - emits reviewEvent
+// activate handles the arguments from another launch.
+//   - Stores the new activation if the arguments identify an action.
+//   - Shows and focuses the application window if it exists.
+//   - Sends the review event to the frontend.
 func (service *WindowService) activate(data application.SecondInstanceData) {
 	if activation := desktop.ParseActivation(data.Args); activation.ID != 0 {
 		service.mutex.Lock()

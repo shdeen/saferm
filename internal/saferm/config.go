@@ -22,16 +22,11 @@ func defaultConfig() (Result, error) {
 	return Result{Config: &settings, Document: config.DefaultDocument}, err
 }
 
-// configure carries out a config request. Without Setup, it returns the loaded
-// settings, together with ErrRuleMalformed when they hold a malformed review
-// pattern. With Setup, it installs the default configuration file and returns
-// the settings loaded from it.
-//
-// When a configuration file already exists, Setup alone keeps the file and
-// returns a notice. When something that is no file occupies its path, such as
-// a directory or a symbolic link that points nowhere, Setup alone keeps it and
-// returns ErrConfigRead. Setup with Reset returns ErrConfirmation with a
-// Confirmation, and replaces the file once the request is confirmed.
+// configure returns the settings under the supplied home directory and reports
+// malformed review rules. For setup, it installs and reloads the defaults,
+// requesting confirmation before a reset replaces an existing file. Setup
+// without reset returns a notice for an existing regular file and a read error
+// for an unusable path.
 func configure(ctx context.Context, request *Request, home string) (Result, error) {
 	if !request.Setup {
 		settings, err := config.Load(home)

@@ -7,9 +7,17 @@ import (
 	"github.com/shdeen/saferm/internal/appstrings"
 )
 
-// Errors for invalid input and for unreadable or unusable configuration.
-//   - ErrCommandUnknown: the command line names a command that does not exist
-//   - ErrRuleMalformed: a review pattern is not well formed, so every delete and move needs approval
+// Errors for request input and configuration.
+//   - ErrInputMissing: a required input is absent or blank.
+//   - ErrInputInvalid: a supplied value or combination of values is invalid.
+//   - ErrCommandUnknown: the CLI does not recognize the command.
+//   - ErrConfigRead: the configuration file could not be read.
+//   - ErrConfigDecode: the configuration document could not be decoded.
+//   - ErrConfigWrite: the configuration file could not be written.
+//   - ErrConfigMissing: a required setting is absent.
+//   - ErrConfigInvalid: a setting has an unusable value.
+//   - ErrRuleMalformed: a review pattern is malformed.
+//   - ErrHomeRead: the current user’s home directory could not be determined.
 var (
 	ErrInputMissing   = errors.New(appstrings.Text("error.inputMissing"))
 	ErrInputInvalid   = errors.New(appstrings.Text("error.inputInvalid"))
@@ -23,10 +31,16 @@ var (
 	ErrHomeRead       = errors.New(appstrings.Text("error.homeRead"))
 )
 
-// Errors for resolving paths and for inspecting, transferring, and removing files.
-//   - ErrFileOverlap: the source and destination are the same path, or one contains the other
-//   - ErrFileUnsupported: the item is not a regular file, a directory, or a symbolic link
-//   - ErrFileChanged: the item at a path is no longer the unchanged item that a request was made for
+// Errors for path resolution and filesystem operations.
+//   - ErrPathResolve: the path could not be resolved.
+//   - ErrFileInspect: the item or its information could not be read.
+//   - ErrFileTransfer: the item could not be transferred.
+//   - ErrFileRemove: the item could not be removed.
+//   - ErrFileExists: the destination is occupied.
+//   - ErrFileMissing: a required item is absent.
+//   - ErrFileOverlap: the source and destination overlap or identify the same item.
+//   - ErrFileUnsupported: the item type cannot be copied across filesystems.
+//   - ErrFileChanged: the item no longer matches its recorded observation.
 var (
 	ErrPathResolve     = errors.New(appstrings.Text("error.pathResolve"))
 	ErrFileInspect     = errors.New(appstrings.Text("error.fileInspect"))
@@ -39,14 +53,20 @@ var (
 	ErrFileChanged     = errors.New(appstrings.Text("error.fileChanged"))
 )
 
-// Errors for the history database and for actions that cannot take an operation.
-//   - ErrDatabaseResult: the filesystem operation succeeded, but its result was not recorded
-//   - ErrActionResolved: the action's type or status does not permit the operation
-//   - ErrActionBusy: the action is in progress, was interrupted, or changed after it was read
-//   - ErrActionAmbiguous: the recorded paths do not show which outcome is safe
-//   - ErrActionPending: the action awaits a decision, so it cannot be restored yet
-//   - ErrRestorePending: the occupying delete must be decided before restoring
-//   - ErrBlockerDenied, ErrBlockerFailed: the blocker outcome that denies a dependent move
+// Errors for action history and operations on recorded actions.
+//   - ErrDatabaseOpen: the history database could not be opened.
+//   - ErrDatabaseRead: an action history query or decoding operation failed.
+//   - ErrDatabaseWrite: a write to the history database failed.
+//   - ErrDatabaseClose: the database or a connection could not be closed.
+//   - ErrDatabaseResult: a successful filesystem operation could not be recorded.
+//   - ErrActionMissing: the requested action does not exist.
+//   - ErrActionResolved: the action’s type or status prevents the requested operation.
+//   - ErrActionBusy: the action is in progress or no longer matches the expected record.
+//   - ErrActionAmbiguous: the recorded paths do not establish a safe outcome.
+//   - ErrActionPending: the action cannot be restored until it has been decided.
+//   - ErrRestorePending: an occupying delete needs approval before restoration.
+//   - ErrBlockerDenied: the occupying delete for a dependent move was denied.
+//   - ErrBlockerFailed: the occupying delete for a dependent move failed.
 var (
 	ErrDatabaseOpen    = errors.New(appstrings.Text("error.databaseOpen"))
 	ErrDatabaseRead    = errors.New(appstrings.Text("error.databaseRead"))
@@ -63,11 +83,20 @@ var (
 	ErrBlockerFailed   = errors.New(appstrings.Text("error.blockerFailed"))
 )
 
-// Errors for confirmation, cancellation, output, notifications, and the desktop
-// programs.
-//   - ErrConfirmation: the operation waits for the caller's confirmation
-//   - ErrCommandUnfinished: the command did not finish, and its result already says why
-//   - ErrBatchPartial: an operation on several items failed for at least one of them
+// Errors for command completion, output, and desktop services.
+//   - ErrConfirmation: the request needs confirmation.
+//   - ErrCommandUnfinished: the command did not finish and its result already reports the reason.
+//   - ErrOutputWrite: command output could not be written.
+//   - ErrTemplateRender: a template could not be rendered.
+//   - ErrInputRead: a confirmation response could not be read.
+//   - ErrOperationCanceled: the operation was canceled.
+//   - ErrBatchPartial: at least one operation in a batch failed.
+//   - ErrNotificationSend: a pending action notification could not be sent.
+//   - ErrNotificationReceive: the notification listener could not receive or manage its endpoint.
+//   - ErrNotifierSetup: SafeRM Notify setup failed.
+//   - ErrNotifierStop: SafeRM Notify could not be stopped.
+//   - ErrApplicationLaunch: the desktop application could not be opened.
+//   - ErrDocumentationOpen: the documentation could not be opened.
 var (
 	ErrConfirmation        = errors.New(appstrings.Text("error.confirmation"))
 	ErrCommandUnfinished   = errors.New(appstrings.Text("error.commandUnfinished"))

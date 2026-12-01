@@ -5,19 +5,8 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// newApplicationMenu returns the menu bar that the application shows on macOS.
-// It holds the application menu, File with Close, the text commands of Edit,
-// the zoom and full-screen commands of View, the Window menu, and Help with
-// Learn More, which opens the documentation through the window service.
-//
-// The menu leaves out the commands that reload the window, which would
-// discard what an open form holds, and Paste and Match Style, because every
-// field holds plain text.
-//
-// The About item loses its role. macOS answers an item of that role with its
-// own panel, which shows the bundle's version keys. Without the role, the
-// item runs its handler, which shows the application's name and description:
-// the version of the running build.
+// newApplicationMenu returns the macOS menu bar with the application’s About handler
+// and the window service’s Learn More command.
 func newApplicationMenu(windowService *WindowService) *application.Menu {
 	menu := application.NewMenu()
 	menu.AddRole(application.AppMenu)

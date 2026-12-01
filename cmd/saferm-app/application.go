@@ -11,7 +11,11 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
-// Initial and minimum dimensions of the application window.
+// Window dimensions are measured in pixels.
+//   - windowWidth: initial window width
+//   - windowHeight: initial window height
+//   - minimumWidth: smallest permitted window width
+//   - minimumHeight: smallest permitted window height
 const (
 	windowWidth   = 1220
 	windowHeight  = 820
@@ -19,12 +23,9 @@ const (
 	minimumHeight = 580
 )
 
-// runApplication creates the application window with its services and runs the
-// application until it quits. A launch while another instance is running is
-// handed to that instance instead. On macOS the application shows the menu bar
-// that newApplicationMenu returns, About SafeRM shows the build's version, and
-// the Tab key reaches every control of the window, as it does on Windows and
-// Linux; the macOS web view otherwise stops only at text fields.
+// runApplication forwards a second launch to the running application or starts the
+// desktop window with its services. It returns any error from forwarding the launch or
+// running the application.
 func runApplication() error {
 	if forwarded, err := desktop.ForwardActivation("com.shdeen.saferm"); forwarded || err != nil {
 		return err

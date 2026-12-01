@@ -15,6 +15,9 @@ import (
 // TestUnpackagedGUI verifies invariant #1: Optional installation.
 // Test class: Expanded.
 // Test layer: Coverage.
+// Test kind: Permanent.
+// What is under test:
+// Setup returns nil and creates no marker when the notifier executable is absent.
 func TestUnpackagedGUI(t *testing.T) {
 	home := t.TempDir()
 	if err := Setup(home, filepath.Join(home, "saferm-app")); err != nil {
@@ -33,6 +36,9 @@ func TestUnpackagedGUI(t *testing.T) {
 // TestExistingSetup verifies invariant #2: User opt-outs.
 // Test class: Expanded.
 // Test layer: Coverage.
+// Test kind: Permanent.
+// What is under test:
+// Setup returns nil and preserves the contents of an existing registration marker.
 func TestExistingSetup(t *testing.T) {
 	home := t.TempDir()
 

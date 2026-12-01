@@ -7,7 +7,7 @@ package saferm
 //  4. Linked approval: A delete approval runs an unprotected move, while combined consent approves both named actions.
 //  5. Linked denial: Denying a blocker denies its move with a retained diagnostic and no file changes.
 //  6. Move replacement: Each replacement preserves its occupant under an independently reviewed delete before moving the source.
-//  7. Replacement consent: A move to an occupied path asks before any effect, an affirmative answer and force give the same consent, and a move to a free path asks nothing and requires no trash.
+//  7. Replacement consent: Replacing an occupant requires confirmation or force. A move to a free path requires neither consent nor an occupying delete.
 //  8. Independent replacements: Separate moves to one destination retain separate occupying deletes. Approving one replaces the occupant that both were requested for, and the other is then refused because the destination holds another item.
 //  9. Protected requests: A delete or move waits for approval when a pattern protects its source, a directory above the source, or an item inside the source, and it records the first listed pattern that protects the source, or else an item inside it.
 //  10. Unfollowed links: A symbolic link inside a deleted directory is judged as a link, and the item it points to is neither tested nor changed.
@@ -498,11 +498,11 @@ func TestMoveReplacement(t *testing.T) {
 // Test class: Core.
 // Test kind: Permanent.
 // What is under test:
-// A move to an occupied path returns a question that names the resolved path
-// and has no default consent, and changes neither file nor history. The same
-// request confirmed, and the same request forced without any question, each
-// preserve the occupant in trash under its own delete and move the source. A
-// move to a free path asks nothing and works without a trash setting.
+// Moving to an occupied path asks about that exact path, defaults to no, and
+// leaves both files and history unchanged. Confirmation and force each save the
+// occupant in a separate completed delete and complete the move. Moving to a
+// free path with no explicit trash setting completes without a question or a
+// linked delete.
 func TestMoveConsent(t *testing.T) {
 	for _, consent := range []string{"free path", "confirmed", "forced"} {
 		t.Run(consent, func(t *testing.T) {
@@ -924,8 +924,9 @@ func TestMoveIntoDirectory(t *testing.T) {
 // Test layer: Coverage.
 // Test kind: Permanent.
 // What is under test:
-// Delete and move requests have no status before execution. A matching
-// rule leaves the same request pending and idle before any filesystem transfer.
+// Preparing an unprotected delete or move leaves its status unset, its rule
+// empty, and its claim clear. A matching rule sets the action to pending with
+// that rule and no claim. The source retains its contents in both cases.
 func TestPreparationStatus(t *testing.T) {
 	for _, command := range []string{Delete, Move} {
 		home := configuredHome(t, 30)
@@ -1185,6 +1186,8 @@ func TestNotificationPreference(t *testing.T) {
 	}
 }
 
+// assertOccupantType checks the nested contents of a directory or verifies a
+// symbolic link’s target and whether that target should exist.
 // Test class: Core: Helper.
 func assertOccupantType(t *testing.T, path, target, occupantType string) {
 	t.Helper()
@@ -1207,7 +1210,9 @@ func assertOccupantType(t *testing.T, path, target, occupantType string) {
 	}
 }
 
-// pendingPair creates isolated linked pending records and their actual files.
+// pendingPair creates the source and occupant in a test home and saves a
+// pending move and its occupying delete. It returns the home and both actions,
+// with an independent rule on the source when requested.
 // Test class: Core: Helper.
 func pendingPair(t *testing.T, protected bool) (string, store.Action, store.Action) {
 	t.Helper()
@@ -1280,7 +1285,9 @@ func assertUniqueResults(t *testing.T, result Result) {
 	}
 }
 
-// notificationReceiver publishes an isolated notifier endpoint in place of SafeRM Notify.
+// notificationReceiver opens a local TCP listener and publishes its test
+// endpoint under the supplied home directory. It returns the listener and
+// schedules it to close at test cleanup.
 // Test class: Core: Helper.
 func notificationReceiver(t *testing.T, home string) *net.TCPListener {
 	t.Helper()
@@ -1306,7 +1313,9 @@ func notificationReceiver(t *testing.T, home string) *net.TCPListener {
 	return listener
 }
 
-// assertActionNotifications checks the exact pending IDs and rejects extra messages.
+// assertActionNotifications reads notifications from the supplied listener and
+// checks that their IDs, order, token, and pending history records match the
+// expected actions. It reports a failure on missing or extra messages.
 // Test class: Core: Helper.
 func assertActionNotifications(t *testing.T, listener *net.TCPListener, actionIDs []int64) {
 	t.Helper()

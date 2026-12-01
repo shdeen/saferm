@@ -10,6 +10,7 @@ vi.mock('../bridge/desktop', function mockDesktop() {
   return { getVersion: vi.fn(), openDocumentation: vi.fn() };
 });
 
+/** Records failures reported by the Help component. */
 const onFailure = vi.fn();
 
 afterEach(cleanup);

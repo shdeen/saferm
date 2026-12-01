@@ -28,19 +28,12 @@ import (
 // Test layer: Hardening/adversarial.
 // Test kind: Permanent.
 // What is under test:
-// Each case lists one delete, and its text is the line of headings and one
-// line for the delete. A delete with no reason and no requester shows the
-// unset marker for both. A requester of spaces and a tab leaves its cell
-// empty, and the path and the reason after it are still under their headings.
-// A reason and a requester that hold tabs and line breaks show one space in
-// place of each. A short path with two and three spaces in a row keeps every
-// space. A name of 120 characters is shown as a beginning of the name, the
-// ellipsis, and an end of the name, whether its path lies directly under the
-// root, has two names, or is deep. A path of more than five thousand
-// characters and a path of wide characters are shown with folders left out
-// of their middle and with their entire name. Their reasons and requesters,
-// of more than a thousand words and of wide characters, are each a beginning
-// of their text and the ellipsis.
+// Each delete occupies one row. Missing reasons and requesters show the unset marker.
+// A whitespace-only requester leaves an empty cell. Tabs and newlines in these fields
+// become spaces, while consecutive spaces in a short path survive. An oversized
+// filename at any tested depth retains a prefix and suffix around the ellipsis. Very
+// deep and wide-character paths omit intermediate directories and retain the
+// filename. Oversized reasons and requesters retain a prefix and end in an ellipsis.
 func TestListUnusualValues(t *testing.T) {
 	unsetMarker, longName := appstrings.Text("display.unset"), strings.Repeat("n", 120)
 	deepDirectory := filepath.FromSlash("/Users/reader/" + strings.Repeat("a long folder name/", 300))
@@ -142,12 +135,10 @@ func TestListFailures(t *testing.T) {
 // Test layer: Hardening/adversarial.
 // Test kind: Permanent.
 // What is under test:
-// A list of a delete and a move takes the line of headings and one line for
-// each action. The delete's name holds a line break, a tab, and a carriage
-// return, and its path is shown with the two-character escapes of the three
-// in their place. The move's source and destination are each longer than 60
-// characters and hold a tab and an escape character, and its paths hold
-// neither character and take at most 80 terminal columns.
+// The delete and move each occupy one row. In the delete path, newline, tab, and
+// carriage return appear as backslash escapes. Both move filenames retain their
+// escaped control characters, and their combined display width including the arrow
+// stays within 80 columns.
 func TestListControlCharacters(t *testing.T) {
 	deleted := store.Action{ID: 31, Type: saferm.Delete, Status: store.Completed, Source: filepath.FromSlash("/home/ann/quarter\nreport\tfinal\r.txt"), Reason: "remove the report", CreatedAt: time.Now()}
 	longDirectory := filepath.FromSlash("/home/ann/" + strings.Repeat("reports of the quarter/", 3))
@@ -181,23 +172,13 @@ func TestListControlCharacters(t *testing.T) {
 // Test layer: Fuzzing.
 // Test kind: Permanent.
 // What is under test:
-// For an arbitrary reason and requester of valid printable text, and two
-// paths made of such text as cleaned absolute paths, the text list of a delete
-// of the first path and of a move from the first path to the second is the
-// line of headings and one line for each action. The delete's path, and each
-// of the move's two paths around the catalog arrow, is one of four: the path;
-// the path with folders left out of its middle, which is shorter and made of
-// a beginning of the path, the ellipsis, and an end of the path that holds
-// its entire name; the path's name; or that name with its middle left out,
-// which is a beginning of the name, the ellipsis, and an end of the name. The
-// reason and the requester under their headings are their text with every
-// run of spaces as one space, or a shortened form of that: shorter, and made
-// of a beginning of it and the ellipsis. An empty reason or requester shows
-// the unset marker. The paths of each action take at most 80 terminal
-// columns, and each reason and requester at most 40. Text with a control
-// character or a character that is not printable, and a path that is the
-// root, holds the ellipsis or the arrow, or ends in a space, are outside this
-// check.
+// For printable UTF-8 inputs up to 2,048 bytes, the list contains a heading and one
+// row per action. The cleaned paths exclude the root, trailing spaces, and literal
+// separator arrows or ellipses. Each displayed path is whole, omits whole directories
+// around an ellipsis, or shows its full or middle-shortened filename. Move paths
+// include the arrow. Each paths cell fits in 80 columns. Reason and requester fields
+// fit in 40 columns, collapse whitespace, use the unset marker for empty input, and
+// otherwise preserve the text or a prefix followed by an ellipsis.
 func FuzzListText(f *testing.F) {
 	f.Add("/Users/reader/a folder with spaces/file name.txt", "/Users/reader/kept/file name.txt", "relocate the quarterly report", "agent one")
 	f.Add(strings.Repeat("/界界界界", 40), strings.Repeat("/界界", 10), strings.Repeat("word ", 60), "")

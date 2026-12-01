@@ -1,4 +1,4 @@
-// Package appstrings owns the shared, embedded product copy.
+// Package appstrings provides the embedded product messages.
 package appstrings
 
 import (
@@ -13,12 +13,11 @@ import (
 //go:embed app-strings.toml
 var document string
 
-// catalog holds the copy of each catalog section, keyed by section name and
-// then by the copy's name within the section.
+// catalog indexes each product message by section and name.
 var catalog = readCatalog() //nolint:gochecknoglobals // Parsed once from embedded copy and read without mutation.
 
-// readCatalog decodes the embedded catalog. It panics when the catalog is
-// malformed.
+// readCatalog returns the embedded product messages indexed by section and
+// name. It panics if the document cannot be decoded.
 func readCatalog() map[string]map[string]string {
 	var messages map[string]map[string]string
 	if _, err := toml.Decode(document, &messages); err != nil {

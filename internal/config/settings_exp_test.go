@@ -1,11 +1,11 @@
 package config
 
 // Invariants tested:
-//  1. Unusable configuration: Malformed files fail, while omitted unused settings remain unset.
+//  1. Unusable configuration: Decoding rejects malformed TOML and leaves omitted settings unset.
 //  2. Configuration cancellation: Canceled setup preserves an existing configuration.
 //  3. Replaced values: A trash path or retention period in the file that can't be applied gives way to the embedded one and is reported as the file wrote it.
 //  4. Replaced preferences: A list limit or notification preference in the file that can't be applied gives way to the embedded one and is reported as the file wrote it, while every valid setting beside it keeps its value; a document that is not TOML fails instead.
-//  5. Arbitrary TOML: Decoding arbitrary text never panics or merges omitted defaults.
+//  5. Arbitrary TOML: Decoding arbitrary text yields settings or a decoding error without assigning a configuration file path.
 //  6. Loaded required settings: Every configuration that loads has a retention period, a trash path that is not blank, a list limit of 0 or more, and a notification preference.
 
 import (
@@ -225,15 +225,12 @@ func TestLoadInvalidValues(t *testing.T) {
 // Test layer: Hardening/adversarial.
 // Test kind: Permanent.
 // What is under test:
-// A list limit that is negative, a string, a fraction, a boolean, or an empty
-// or blank string loads as the embedded list limit and is reported as written,
-// an empty or blank string between quotation marks, while the notification
-// preference and the retention period that the same file sets keep their
-// values and are not reported. A notification preference that is a string, an
-// empty string, or a number loads as the embedded preference and is reported
-// as written, while
-// the list limit of the same file keeps its value. A file whose text is not
-// TOML returns the decoding error and no settings.
+// A negative, fractional, boolean, or string list limit uses the embedded limit
+// and reports the rejected value. Empty or blank strings appear in quotes, and
+// valid retention and notification settings remain intact. A string or numeric
+// notification preference uses its embedded value, reports the rejected input,
+// and preserves a valid list limit. Malformed TOML returns ErrConfigDecode and
+// no usable limit.
 func TestLoadInvalidPreferences(t *testing.T) {
 	embedded, err := Decode(DefaultDocument)
 	if err != nil || embedded.ListLimit == nil || embedded.CLINoNotify == nil {
@@ -306,8 +303,9 @@ func TestLoadInvalidPreferences(t *testing.T) {
 // Test layer: Fuzzing.
 // Test kind: Permanent.
 // What is under test:
-// Arbitrary TOML either decodes without a panic or returns a configuration error;
-// successful decoding never introduces an external source path.
+// Decoding arbitrary text either succeeds or returns ErrConfigDecode. In both
+// cases the result has no configuration file path and is not marked as
+// external.
 func FuzzDecode(f *testing.F) {
 	f.Add("")
 	f.Add(DefaultDocument)

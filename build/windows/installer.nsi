@@ -20,6 +20,8 @@ InstallDirRegKey HKCU "Software\SafeRM" "InstallDirectory"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
+; Install the desktop app, notifier, and CLI for the current user. Register the
+; uninstaller and shortcut, update PATH, and restart the notifier if it was running.
 Section "SafeRM"
   SetShellVarContext current
   StrCpy $1 2
@@ -89,6 +91,8 @@ Section "SafeRM"
   ${EndIf}
 SectionEnd
 
+; Stop the notifier and remove the installed programs, shortcut, registry settings,
+; PATH directory, and notification setup marker.
 Section "Uninstall"
   SetShellVarContext current
   SetRegView 64

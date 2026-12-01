@@ -28,15 +28,14 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
-// The copies of this test program that TestNotificationLaunch runs read these
-// environment variables.
+// Environment variables control the test copies of the GUI and notifier.
+//   - responseIDVariable: action ID of the notification to answer
+//   - responseActionVariable: response to submit for that notification
+//   - launchRecordVariable: destination for the GUI’s command line
 const (
-	// responseIDVariable names the action whose notification is answered.
-	responseIDVariable = "SAFERM_NOTIFY_TEST_RESPONSE_ID"
-	// responseActionVariable names the action identifier of the response.
+	responseIDVariable     = "SAFERM_NOTIFY_TEST_RESPONSE_ID"
 	responseActionVariable = "SAFERM_NOTIFY_TEST_RESPONSE_ACTION"
-	// launchRecordVariable names the file that receives the GUI's command line.
-	launchRecordVariable = "SAFERM_NOTIFY_TEST_LAUNCH_RECORD"
+	launchRecordVariable   = "SAFERM_NOTIFY_TEST_LAUNCH_RECORD"
 )
 
 // TestNotificationContent verifies invariant #1: Notification content.
@@ -247,13 +246,13 @@ func TestNotificationOpening(t *testing.T) {
 // Test layer: Coverage.
 // Test kind: Permanent.
 // What is under test:
-// SafeRM Notify runs as a program in the installed layout, beside a GUI that
-// records its command line, and answers one notification response. The
-// activation that the recorded command line parses to is checked against the
-// files and history:
-//   - Review on a move whose occupying delete is pending: the move's ID alone, with both records pending
-//   - Approve on that move: the move's ID, the decision, and a question that names both records, with both records pending and both files in place
-//   - Approve on the occupying delete after the move's source was removed: the delete's ID, no decision, a diagnostic that reports the failed inspection, and a result with the delete completed and the move pending; the occupant's contents are in trash, and history holds the same two statuses
+// The test GUI records the action ID that the notifier launches. Review passes the
+// move ID alone and leaves both actions pending. Approving the move also passes the
+// decision and a question naming both IDs, while both files and records stay
+// unchanged. If the moving source is missing, approving its blocker passes the
+// blocker ID, ErrFileInspect and the partial result, with no decision to repeat. The
+// result and history contain the completed delete and pending move, and trash holds
+// the occupant.
 func TestNotificationLaunch(t *testing.T) {
 	notifierPath := installPrograms(t)
 
@@ -333,11 +332,8 @@ func TestNotificationLaunch(t *testing.T) {
 	}
 }
 
-// TestMain runs the tests. A copy of this test program that was started under
-// the name of an installed program plays that program instead, so that a test
-// can run SafeRM Notify from the installed layout: under the GUI's name it
-// records its command line, and under SafeRM Notify's name it answers one
-// notification response.
+// TestMain runs the test suite under the test program name. As saferm-app it records
+// the launch arguments, and as saferm-notify it responds to one notification.
 func TestMain(m *testing.M) {
 	switch strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") {
 	case "saferm-app":
@@ -349,9 +345,9 @@ func TestMain(m *testing.M) {
 	}
 }
 
-// recordLaunch writes this program's command line, as a JSON array, to the
-// file that launchRecordVariable names. It writes the file under another name
-// first, so that a reader never finds part of it.
+// recordLaunch writes the GUI launch arguments as a JSON array to the file named by
+// launchRecordVariable. If writing fails, it reports the error to standard error and
+// exits with status 1.
 func recordLaunch() {
 	commandLine, err := json.Marshal(os.Args)
 	if err == nil {
@@ -417,10 +413,8 @@ func installPrograms(t *testing.T) string {
 	return notifierPath
 }
 
-// answerNotification runs the installed SafeRM Notify copy once, with the
-// response of the given action identifier to the notification of the given
-// action, and returns the activation that the command line of the opened GUI
-// parses to.
+// answerNotification runs the test notifier with a response for the supplied action ID
+// and returns the activation recorded by the test GUI.
 func answerNotification(t *testing.T, notifierPath string, actionID int64, identifier string) desktop.Activation {
 	t.Helper()
 

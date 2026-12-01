@@ -22,29 +22,26 @@ import * as saferm$0 from "../../internal/saferm/models.js";
 import * as $models from "./models.js";
 
 /**
- * DirectoryExists reports whether the supplied path names an existing
- * directory, as config.DirectoryExists determines it.
+ * DirectoryExists checks whether the supplied path identifies an existing directory for
+ * the current user.
  */
 export function DirectoryExists(directoryPath: string): $CancellablePromise<boolean> {
     return $Call.ByID(3327243879, directoryPath);
 }
 
 /**
- * List returns one page of the actions that match the type and status filters.
- * Pending actions come first; pending actions and the remaining actions are each
- * ordered newest first. A nonpositive page size becomes 20, a page size above
- * 100 becomes 100, and the page number is clamped to the available pages.
+ * List returns a page of matching actions, with pending actions first and IDs
+ * descending within each group. It clamps the page number between one and the last
+ * page. A nonpositive size selects 20 actions per page, and sizes above 100 select 100.
  */
 export function List(actionType: string, status: string, page: number, pageSize: number): $CancellablePromise<$models.ActionPage> {
     return $Call.ByID(3648874532, actionType, status, page, pageSize);
 }
 
 /**
- * Locate returns where List shows the action that has the ID, given the type
- * and status filters in use and the page size. A filter that the action does
- * not match is dropped, so that the action is on the returned page under the
- * filters that the location keeps. Locate reports an ID that history does not
- * hold as an action that does not exist, with no error.
+ * Locate returns the page containing the action ID at the requested page size. It drops
+ * filters that exclude the action and returns an empty location without an error if the
+ * action is absent.
  */
 export function Locate(actionID: number, actionType: string, status: string, pageSize: number): $CancellablePromise<$models.ActionLocation> {
     return $Call.ByID(1363157230, actionID, actionType, status, pageSize);
@@ -58,17 +55,15 @@ export function OpenConfiguration(): $CancellablePromise<void> {
 }
 
 /**
- * RuleMalformed reports whether the review pattern is malformed, as
- * review.Malformed determines it.
+ * RuleMalformed reports whether a review pattern has invalid syntax.
  */
 export function RuleMalformed(pattern: string): $CancellablePromise<boolean> {
     return $Call.ByID(4243904911, pattern);
 }
 
 /**
- * Run carries out the request through saferm.Run, as the desktop request that
- * adaptRequest returns for it, and returns the result with any error as text
- * and with the outcome that nameOutcome returns.
+ * Run submits a desktop copy of the request to saferm.Run and returns the operation
+ * result, outcome, and any error message.
  */
 export function Run(request: saferm$0.Request | null): $CancellablePromise<$models.OperationResponse> {
     return $Call.ByID(4235554361, request);

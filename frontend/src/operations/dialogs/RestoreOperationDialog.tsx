@@ -4,7 +4,7 @@ import { appstrings } from '../../shared/text';
 import { WholePath } from '../PathText';
 import type { OperationDialogProps } from './OperationDialogProps';
 
-/** Shows the original path of an action and hands over the request to restore it. */
+/** Displays the action’s original path and submits its ID for restoration. */
 export function RestoreOperationDialog({
   action,
   busy,

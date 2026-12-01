@@ -681,9 +681,10 @@ func TestDependentErrors(t *testing.T) {
 // Test layer: Hardening/adversarial.
 // Test kind: Permanent.
 // What is under test:
-// A competing claim during blocker denial remains untouched and reports busy,
-// while another dependent is denied with the blocker diagnostic. A stale move
-// decision cannot overwrite a newer decision and returns its current state.
+// Denying a blocker reports ErrActionBusy for a dependent that already holds a
+// claim, while another dependent is denied with a resolution time. A stale
+// decision also returns ErrActionBusy and the current stored action. The
+// competing action and both files are preserved.
 func TestLinkedClaimConflict(t *testing.T) {
 	home, moved, deleted := pendingPair(t, true)
 
@@ -1089,10 +1090,11 @@ func TestCanceledReplacement(t *testing.T) {
 // Test layer: Hardening/adversarial.
 // Test kind: Permanent.
 // What is under test:
-// Move and restore replacement refuse before changing files or history when
-// configured trash is inside the directory being transferred. This holds for
-// existing and absent trash directories, with and without source/occupant review.
-// Refusal emits no pending notification and leaves the original restore usable.
+// For both a move and a restore, replacement returns ErrFileOverlap if the
+// transferred directory contains the configured trash path. This holds whether
+// the trash directory exists and whether review is required. Files, history,
+// and the trash directory remain unchanged, and no confirmation or notification
+// is produced.
 func TestReplacementTrashLocation(t *testing.T) {
 	for _, operation := range []string{Move, Restore} {
 		for _, trashExists := range []bool{false, true} {
@@ -1533,25 +1535,13 @@ func TestSelfMoveAliases(t *testing.T) {
 // Test layer: Hardening/adversarial.
 // Test kind: Permanent.
 // What is under test:
-// A move to an occupied file returns a question that holds the observation of
-// that file. The same request, confirmed without an observation, asks again.
-// A different file with the same size and modification time then takes the
-// occupied path. The request, confirmed with the first observation, asks
-// again with the observation of the new file, and changes neither that file,
-// the moving file, nor history. Confirmed with the new observation, the
-// request replaces the new file recoverably. A restore to an occupied source
-// behaves the same: confirmed without an observation, and confirmed with the
-// observation of an occupant that was replaced since, it asks again and
-// changes nothing; confirmed with the current observation, it restores. A
-// forced move replaces the occupant without a question. A move whose
-// questioned occupant was removed, or was removed and replaced by an empty
-// folder of its name, returns the changed-item error when it is confirmed with
-// the observation of the question: the moving file stays, the folder stays
-// empty, and history does not change. A restore whose questioned occupant was
-// removed returns the same error and keeps the original restorable. The delete
-// of an occupant that is created for an expected item returns the changed-item
-// error, records nothing, and leaves the file when a different file with the
-// same size and modification time has taken the path.
+// A move or restore onto an occupied path must ask for confirmation and
+// identify the occupant. The following cases check how the answer is applied.
+//   - Missing or stale observation: the request asks again. A replacement with the original size and modification time remains in place, and history stays unchanged.
+//   - Current observation: the move or restore saves the occupant in trash and puts the requested contents at the target. Force also permits an occupied move without a question.
+//   - Removed move occupant: even if an empty directory takes its place, the old confirmation returns ErrFileChanged, preserves the moving file and destination, and adds no history.
+//   - Removed restore occupant: the old confirmation returns ErrFileChanged and leaves the original file restorable.
+//   - Changed occupant during delete preparation: the delete returns ErrFileChanged, leaves the replacement in place, and creates no record.
 func TestConsentTarget(t *testing.T) {
 	homeDirectory := configuredHome(t, 30)
 
@@ -1754,25 +1744,12 @@ func TestConsentTarget(t *testing.T) {
 // Test layer: Hardening/adversarial.
 // Test kind: Permanent.
 // What is under test:
-// A delete and a move of protected files are saved pending. Bytes are then
-// appended to the delete's file, and a different file with the same size and
-// modification time takes the move's source path. Approving either action
-// returns the changed-item error with the action's ID and path, leaves the
-// action pending, and changes no file. Denying both then succeeds. A forced
-// move onto a protected occupant saves the move and the occupant's delete
-// pending. After a different file with the same size and modification time
-// takes the occupant's path, approving the delete, and approving the move with
-// confirmation, each return the changed-item error, leave both actions pending,
-// and change no file. A second forced move onto another protected occupant
-// waits only for that occupant's delete. After a different file with the same
-// size and modification time takes the moving source's path, approving the
-// delete puts the occupant in trash and returns the changed-item error for the
-// move, which stays pending with the new file in place and the destination
-// free; approving the move itself returns the same error. A pending delete
-// whose file did not change is approved and carried out. A refused action is
-// stored exactly as it was before the approval was tried. A pending delete
-// whose record holds no observation of its file is approved and carried out,
-// as its request was recorded.
+// The following cases check approval against each pending action’s source
+// observation.
+//   - An edited delete source or a replaced move source yields ErrFileChanged with the source path. The result contains the original pending action, the files stay in place, and denial still succeeds.
+//   - An unchanged delete source and a delete saved without an observation both reach trash on approval.
+//   - A replaced occupant with the same size and modification time blocks both direct delete approval and combined move approval. Both actions remain pending and neither item moves.
+//   - Replacing only the moving source allows approval of the occupying delete. The move remains pending, its source stays in place, and the destination is free. Both automatic and explicit move approval report ErrFileChanged.
 func TestApprovedItems(t *testing.T) {
 	homeDirectory := isolateHome(t)
 
@@ -1895,9 +1872,9 @@ func TestApprovedItems(t *testing.T) {
 	}
 }
 
-// replaceFile puts a different file at the path with the given contents and
-// with the modification time of the file that was there. The contents must
-// have the length of the earlier file's for the two to differ in identity only.
+// replaceFile replaces the file at the supplied path with a new file containing
+// the supplied text and sets its modification time to that of the previous
+// file.
 func replaceFile(t *testing.T, path, contents string) {
 	t.Helper()
 
@@ -1914,6 +1891,9 @@ func replaceFile(t *testing.T, path, contents string) {
 	}
 }
 
+// preventFileTransfer temporarily prevents renaming the source and fails the
+// test if a probe can still rename it. Test cleanup releases the file on
+// Windows or restores the parent directory’s permissions on other systems.
 func preventFileTransfer(t *testing.T, source string) {
 	t.Helper()
 

@@ -9,9 +9,10 @@ import { canPurge, canRestore } from './operationStatus';
 import { IconControl } from '../shared/IconControl';
 import { appstrings, formatDate, formatDay, formatText, formatTime } from '../shared/text';
 
-/** Pixels of the icon inside a row control. */
+/** Sets the size of history action icons in pixels. */
 const controlIconSize = 16;
 
+/** Supplies a history action, its selection and disclosure state, and handlers for its controls. */
 type OperationRowProps = {
   action: Action;
   /** Status codes keyed by status name. */
@@ -19,7 +20,7 @@ type OperationRowProps = {
   busy: boolean;
   /** Whether the action is selected for permanent deletion. */
   selected: boolean;
-  /** Whether the action's details are asked for. They are shown when the action has any. */
+  /** Indicates whether to show the action’s available details. */
   expanded: boolean;
   onSelect: (actionID: number, selected: boolean) => void;
   /** Discloses the details of the action, or hides them when they are disclosed. */
@@ -28,16 +29,14 @@ type OperationRowProps = {
   onRestore: (action: Action) => void;
 };
 
-/** Returns the element ID of the history row of an action. */
+/** Returns the history row’s element ID for the given action ID. */
 export function formatRowID(actionID: number) {
   return `operation-${actionID}`;
 }
 
 /**
- * Returns the label and value of each detail that the action has: the review rule, the
- * blocker, the description, the recorded errors, the decision, the last operation, and
- * the time of the resolution. While an operation on the action is in progress or was
- * interrupted, the recorded trash directory and trash item are among them.
+ * Returns the action’s nonempty details as label and value pairs. Includes the recorded trash
+ * locations only while an operation is marked in progress.
  */
 function listDetailFields(action: Action): [string, string][] {
   const detailFields: [string, string | undefined][] = [
@@ -57,11 +56,8 @@ function listDetailFields(action: Action): [string, string][] {
 }
 
 /**
- * Shows one action as a row of the history list: the ID, the request date over the time,
- * the checkbox that selects a purgeable action, the type's symbol, the paths over the
- * reason, the requester, the status, and the controls that the status permits. An
- * action that has details has a control that discloses them in a row of their own
- * directly beneath, which spans from the paths to the right edge of the list.
+ * Renders one action with its paths, request information, status, and available controls. When
+ * expanded, it shows the action’s details in the following row.
  */
 export function OperationRow(props: OperationRowProps) {
   const { action, statuses } = props;
@@ -150,11 +146,7 @@ export function OperationRow(props: OperationRowProps) {
   );
 }
 
-/**
- * Shows the controls of a row in their fixed order: Approve and then Deny for a pending
- * action, Restore for an action that can be restored, and last the control that discloses
- * the details, when the row has a details ID.
- */
+/** Renders the review, restore, and detail controls available for this action. */
 function RowControls({
   action,
   statuses,
@@ -226,10 +218,7 @@ function RowControls({
   );
 }
 
-/**
- * Shows one control of a row as a round icon button of the size that all row controls
- * share. The control name is the button's accessible name and its tooltip.
- */
+/** Renders a round icon button with an accessible name and matching tooltip. */
 function RowControl({
   variant,
   ...controlProps

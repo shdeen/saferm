@@ -33,12 +33,10 @@ import (
 // Test layer: Hardening/adversarial.
 // Test kind: Permanent.
 // What is under test:
-// With an output stream that refuses every write: a delete that is saved
-// pending, a move whose question is declined, and a completed delete each
-// return the output error and not the unfinished-command error, and the
-// pending action and the completed delete are still recorded. Writing the
-// version returns the output error. Writing a failure to an error stream that
-// refuses every write returns the output error, in text and in JSON.
+// When the output stream rejects a write, a pending delete, declined move, or
+// completed delete returns ErrOutputWrite without ErrCommandUnfinished. History
+// retains the pending and completed deletes. Writing the version or a text or JSON
+// failure to a refusing stream also returns ErrOutputWrite.
 func TestOutputFailures(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -155,16 +153,12 @@ func TestInterruptedQuestion(t *testing.T) {
 // Test layer: Hardening/adversarial.
 // Test kind: Permanent.
 // What is under test:
-// A move to an occupied file writes its question, as text and as JSON. While
-// the question is open, the occupied path is taken by a different file with
-// the same size and modification time, by a directory that holds an item of
-// the moving file's name, or by an empty directory, or the occupant is removed
-// and nothing takes its place. The answer is yes. The command returns the
-// changed-item error and not the unfinished-command error, with the path of
-// the item that it would now replace or, when the target is free, the path of
-// the question. It writes no result, records no action, and leaves the moving
-// file and whatever is at the occupied path as they were. The question
-// written as JSON decodes to exactly its prompt, its path, and its default.
+// If a different file, a populated directory, an empty directory, or nothing replaces
+// the original occupant while the prompt is open, yes returns ErrFileChanged with the
+// affected path. A replacement file can even have the same size and modification
+// time. The request produces no result or history record, returns no
+// ErrCommandUnfinished, and preserves the moving file and the new target state. In
+// JSON the question contains only the prompt, original path, and false default.
 func TestChangedTarget(t *testing.T) {
 	for _, replacement := range []string{"file", "directory", "empty directory", "nothing"} {
 		for _, asJSON := range []bool{false, true} {
@@ -330,9 +324,9 @@ func FuzzConfirmation(f *testing.F) {
 	})
 }
 
-// refusingWriter is a stream that refuses every write.
+// refusingWriter rejects writes to a test stream.
+//   - test: the test using the stream
 type refusingWriter struct {
-	// test is the test that uses the stream.
 	test *testing.T
 }
 
@@ -343,12 +337,11 @@ func (writer refusingWriter) Write([]byte) (int, error) {
 	return 0, io.ErrClosedPipe
 }
 
-// interruptingWriter is an error stream that interrupts the command as soon as
-// a question is written to it.
+// interruptingWriter cancels the command when it receives a confirmation prompt.
+//   - test: the test using the stream
+//   - interrupt: cancels the command context
 type interruptingWriter struct {
-	// test is the test that uses the stream.
-	test *testing.T
-	// interrupt cancels the command's context.
+	test      *testing.T
 	interrupt context.CancelFunc
 }
 
@@ -360,27 +353,24 @@ func (writer interruptingWriter) Write(question []byte) (int, error) {
 	return len(question), nil
 }
 
-// replacingWriter is an error stream that keeps the question written to it
-// and, when it is written to, changes what is at its path. It removes the
-// occupied file, or puts a second occupant in its place: a different file with
-// the first file's size and modification time, or an item inside a directory
-// that takes the path. It can also leave an empty directory at the path.
+// replacingWriter changes the occupant of the target path when it receives a
+// confirmation prompt.
+//   - test: the test that reports filesystem errors
+//   - question: buffer for the prompt
+//   - path: the original occupant’s path
+//   - secondOccupant: path for the replacement file, or empty to omit it
+//   - leavesDirectory: whether to create a directory at the original occupant’s path
 type replacingWriter struct {
-	// test is the test that uses the stream.
-	test *testing.T
-	// question receives the bytes that are written.
-	question *bytes.Buffer
-	// path is the occupied file that is replaced.
-	path string
-	// secondOccupant is the file that holds the new contents: the path itself,
-	// or an item inside the directory that takes the path. Empty for no second
-	// occupant.
-	secondOccupant string
-	// leavesDirectory says that a directory takes the path.
+	test            *testing.T
+	question        *bytes.Buffer
+	path            string
+	secondOccupant  string
 	leavesDirectory bool
 }
 
-// Write keeps the bytes and changes what is at the path.
+// Write changes the occupant at the configured path and writes the supplied prompt to
+// the question buffer. It reports filesystem failures to the test. If inspection of the
+// original occupant fails, it accepts the prompt without buffering it.
 func (writer replacingWriter) Write(question []byte) (int, error) {
 	writer.test.Helper()
 

@@ -2,8 +2,8 @@
 
 package desktop
 
-// ForwardActivation forwards nothing and reports false. On macOS and Linux,
-// Wails hands a launch to the running instance by itself.
+// ForwardActivation returns false and nil on macOS and Linux, where the application
+// handles second launches itself.
 func ForwardActivation(_ string) (bool, error) {
 	return false, nil
 }

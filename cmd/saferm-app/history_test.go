@@ -17,7 +17,13 @@ import (
 )
 
 // TestOperationPages verifies invariant #1: Operation pages.
-// Test class: Core. Test kind: Permanent.
+// Test class: Expanded.
+// Test layer: Coverage.
+// Test kind: Permanent.
+// What is under test:
+// With 23 pending and 22 completed deletes, page one has 20 pending actions, IDs 23
+// through 4. Page two starts with IDs 3, 2, and 1 followed by ID 45. Filtering for
+// completed deletes gives 22 matches and zero pending.
 func TestOperationPages(t *testing.T) {
 	homeDirectory := t.TempDir()
 	t.Setenv("HOME", homeDirectory)
@@ -75,7 +81,12 @@ func TestOperationPages(t *testing.T) {
 }
 
 // TestPageBounds verifies invariant #2: Page bounds.
-// Test class: Core. Test kind: Permanent.
+// Test class: Expanded.
+// Test layer: Coverage.
+// Test kind: Permanent.
+// What is under test:
+// An empty history returns a non-nil empty list on page one, with zero matches and a
+// page size of 20 for every requested page number.
 func TestPageBounds(t *testing.T) {
 	homeDirectory := t.TempDir()
 	t.Setenv("HOME", homeDirectory)
@@ -148,14 +159,11 @@ func TestPageSize(t *testing.T) {
 // Test layer: Coverage.
 // Test kind: Permanent.
 // What is under test:
-// History holds 23 pending deletes followed by 22 completed deletes. With no
-// filter and pages of 20, the newest pending action is on page 1, pending
-// action 3 on page 2, and the oldest completed action, 24, on page 3. A page
-// size of 0 means 20, and a page size of 100 puts every action on page 1. For
-// completed action 30, a matching type and status are both kept and give page
-// 1, a matching type with another status keeps the type alone and gives page
-// 2, and another type with another status keeps neither and gives page 2. An
-// ID that history does not hold is reported as absent, with no error.
+// The page number follows pending-first ordering and descending IDs within each
+// group. A zero size uses 20 actions per page, while a size of 100 fits all 45.
+// Matching filters remain, mismatched filters are cleared, and the page number
+// reflects the remaining filters. A missing ID returns an empty location without an
+// error.
 func TestActionLocation(t *testing.T) {
 	homeDirectory := t.TempDir()
 	t.Setenv("HOME", homeDirectory)

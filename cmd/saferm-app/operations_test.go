@@ -34,6 +34,10 @@ import (
 // TestSharedOperations verifies invariant #1: Shared operations.
 // Test class: Core.
 // Test kind: Permanent.
+// What is under test:
+// The desktop delete records a pending GUI request. Approval completes the delete,
+// restore returns the original bytes, and the shared restored-action history contains
+// that ID.
 func TestSharedOperations(t *testing.T) {
 	homeDirectory := t.TempDir()
 	t.Setenv("HOME", homeDirectory)
@@ -84,8 +88,12 @@ func TestSharedOperations(t *testing.T) {
 }
 
 // TestPartialResults verifies invariant #2: Partial results.
-// Test class: Core.
+// Test class: Expanded.
+// Test layer: Coverage.
 // Test kind: Permanent.
+// What is under test:
+// Purging one valid and one missing action ID returns one purged action, one problem,
+// and an error message.
 func TestPartialResults(t *testing.T) {
 	homeDirectory := t.TempDir()
 	t.Setenv("HOME", homeDirectory)
@@ -118,6 +126,10 @@ func TestPartialResults(t *testing.T) {
 // TestConfirmation verifies invariant #3: Confirmation.
 // Test class: Core.
 // Test kind: Permanent.
+// What is under test:
+// A configuration reset returns the configuration path and a prompt while the file
+// retains its custom contents. After confirmation, the response contains settings and
+// a notice with no error.
 func TestConfirmation(t *testing.T) {
 	homeDirectory := t.TempDir()
 	t.Setenv("HOME", homeDirectory)
@@ -160,11 +172,14 @@ func TestConfirmation(t *testing.T) {
 }
 
 // TestRestorePartialResults verifies invariant #4: Restore partial results.
-// Test class: Core.
+// Test class: Expanded.
+// Test layer: Coverage.
 // Test kind: Permanent.
 // What is under test:
-// A real restore first asks for consent. Its confirmed response preserves the
-// occupying delete alongside an approval error or failed restore-history write.
+// An occupied restore asks for confirmation with the original path. After consent, a
+// protected occupant returns its pending delete and ErrRestorePending. A rejected
+// history update returns ErrDatabaseWrite, the completed occupant delete before the
+// original action, and the occupant’s original contents in trash.
 func TestRestorePartialResults(t *testing.T) {
 	for _, reviewOccupant := range []bool{false, true} {
 		t.Run("review_occupant="+strconv.FormatBool(reviewOccupant), func(t *testing.T) {
@@ -256,12 +271,15 @@ func TestRestorePartialResults(t *testing.T) {
 }
 
 // TestLinkedResponses verifies invariant #5: Linked responses.
-// Test class: Core.
+// Test class: Expanded.
+// Test layer: Coverage.
 // Test kind: Permanent.
 // What is under test:
-// A reviewed replacement returns its ordered pair. Combined decisions preserve
-// both IDs and the literal path before consent. Approval and denial resolve both;
-// a missing moving source returns its pending record with the completed delete and error.
+// A reviewed replacement returns the pending move followed by its pending blocker. A
+// decision on the move asks for confirmation with both IDs and the occupied path.
+// Approval completes both actions and preserves the occupant in trash. Denial leaves
+// it in place and marks both denied. If the moving source vanishes before approval,
+// the response includes ErrFileInspect, the completed delete, and the pending move.
 func TestLinkedResponses(t *testing.T) {
 	for _, decision := range []string{store.ApproveDecision, store.DenyDecision, "missing_source"} {
 		t.Run(decision, func(t *testing.T) {
@@ -381,14 +399,13 @@ func TestLinkedResponses(t *testing.T) {
 // Test layer: Coverage.
 // Test kind: Permanent.
 // What is under test:
-// A delete that is carried out and a view of a pending action are completed. A
-// delete of a protected item is pending and has no error text. A restore onto
-// an occupied path is a confirmation that holds the occupant. A confirmed
-// restore whose occupant is protected is pending, with the error text and the
-// pending delete. The same restore while a review rule is malformed, a delete
-// while a rule is malformed, and a restore of an ID that history does not hold
-// are failures, and the first two keep their saved action. A request whose
-// context is canceled is canceled.
+// A successful delete or view returns Completed, even when the viewed action is
+// pending. A protected delete returns Pending with no diagnostic. Restoring onto an
+// occupied path returns Confirmation with the occupant. A protected occupant returns
+// Pending with ErrRestorePending and a pending delete after confirmation. A malformed
+// rule makes a delete or blocked restore return Failed while preserving the pending
+// action. A missing action returns Failed with ErrActionMissing. A canceled context
+// returns Canceled with a diagnostic.
 func TestRequestOutcomes(t *testing.T) {
 	home := prepareHome(t)
 	writeReviewRules(t, home)
@@ -533,12 +550,10 @@ func TestDesktopRequests(t *testing.T) {
 // Test layer: Coverage.
 // Test kind: Permanent.
 // What is under test:
-// A restore onto an occupied path returns a question. The response is encoded
-// as JSON and decoded, its occupant is encoded as JSON and decoded again, and
-// the confirmed request holds that occupant. While another file of other contents has taken
-// the path, that request returns a new question and changes nothing. Once the
-// first occupant is back, the same request restores the original contents and
-// puts the occupant's contents in trash.
+// A confirmed restore carries the occupant from a JSON-encoded and decoded question.
+// If another file now occupies the path, the service returns a new question and
+// preserves that file. Once the original occupant returns, the same request restores
+// the deleted bytes and moves the occupant’s bytes to trash.
 func TestConsentRoundTrip(t *testing.T) {
 	home := prepareHome(t)
 	writeReviewRules(t, home)
@@ -691,6 +706,8 @@ func TestForegroundRestore(t *testing.T) {
 	}
 }
 
+// writeReviewRules writes the supplied review patterns and a trash path into the
+// configuration under the test home.
 // Test class: Core: Helper.
 func writeReviewRules(t *testing.T, home string, patterns ...string) {
 	t.Helper()
@@ -711,7 +728,8 @@ func writeReviewRules(t *testing.T, home string, patterns ...string) {
 	}
 }
 
-// Test class: Core: Helper.
+// rejectRestoreRecording installs a trigger in the test history database that rejects
+// updates to restored status.
 func rejectRestoreRecording(t *testing.T, home string) {
 	t.Helper()
 

@@ -4,30 +4,30 @@ import { Minus, Plus } from 'lucide-react';
 import { ruleMalformed } from '../bridge/operations';
 import { appstrings } from '../shared/text';
 
-/** One row of the list. */
+/** Tracks one editable review pattern and the validation state of its current and saved text. */
 type ReviewRow = {
-  /** A number that identifies the row for as long as the list is shown. */
+  /** Identifies the pattern across edits and removals while the editor is open. */
   rowID: number;
-  /** The text in the row's field. */
+  /** Contains the pattern as currently typed. */
   text: string;
-  /** Whether the text in the field is malformed, as last checked. */
+  /** Records whether the latest completed check rejected this field’s pattern. */
   malformed: boolean;
-  /** Whether the row's pattern in the saved list is malformed. Only a pattern from the initial list can be. */
+  /** Indicates that the saved pattern for this field failed its syntax check. */
   savedMalformed: boolean;
 };
 
-/** A list handed to onChange that is not saved yet, with the row behind each of its patterns. */
+/** Pairs a list submitted for saving with the field IDs in the same order. */
 type ReportedList = {
+  /** Contains the exact list of patterns submitted for saving. */
   paths: string[];
+  /** Identifies the input field that supplied each pattern. */
   rowIDs: number[];
 };
 
 /**
- * Edits the ordered list of review patterns. The initial list and every edit are
- * checked for malformed patterns, and the accepted list is reported when it differs
- * from the saved list. A row whose text is malformed keeps that text, contributes its
- * saved pattern to the reported list, and shows a message while focus is elsewhere.
- * A malformed pattern in the initial list also shows a message for the whole list.
+ * Renders the ordered review rules and reports changes after validation. An invalid edit stays
+ * visible, but the list submitted for saving uses the field’s last saved pattern or an empty
+ * string for a new field.
  */
 export function ReviewPaths({
   initialPaths,
@@ -41,8 +41,8 @@ export function ReviewPaths({
 }: {
   initialPaths: string[];
   /**
-   * The list as last saved. A list handed to onChange counts as saved once that very
-   * list arrives here or from awaitSavedPaths.
+   * Contains the last saved list. Returning the same array that was submitted acknowledges
+   * that save.
    */
   savedPaths: string[];
   disabled: boolean;
@@ -71,9 +71,8 @@ export function ReviewPaths({
   const mounted = useRef(true);
 
   /**
-   * Records the saved list when it is one of the reported lists: each of its rows
-   * takes its pattern in that list as its saved pattern, and a row whose saved
-   * pattern changed no longer counts as holding a malformed saved pattern.
+   * Matches the saved array to a reported edit and records each field’s saved text. Fields
+   * whose saved patterns changed lose their previous validation warning.
    */
   function recordSavedList(savedList: string[]) {
     let savedIndex = reportedLists.current.length - 1;
@@ -100,11 +99,9 @@ export function ReviewPaths({
   }
 
   /**
-   * Shows the rows and asks whether each row's text is malformed. Once every save
-   * that has started is finished, a row with malformed text contributes its saved
-   * pattern to the accepted list, and the accepted list is reported when it differs
-   * from the saved list. Does nothing more when a later check has started, and
-   * changes no display once the component has unmounted.
+   * Displays the edited rules and checks their syntax. After pending saves finish, it reports
+   * the changed list using saved patterns for invalid edits. Results from superseded checks
+   * are discarded.
    */
   async function checkRows(editedRows: ReviewRow[]) {
     setReviewRows(editedRows);
@@ -156,19 +153,27 @@ export function ReviewPaths({
     }
   }
 
-  /** Announces an edit, checks the edited rows, and hands on the promise of that check. */
+  /**
+   * Signals that the rules have changed and supplies the caller with a promise for their
+   * validation.
+   */
   function editRows(editedRows: ReviewRow[]) {
     onEdit();
     onValidation(checkRows(editedRows));
   }
 
   useEffect(
+    /** Records the latest list acknowledged by the settings editor. */
     function showSavedList() {
       recordSavedList(savedPaths);
     },
     [savedPaths],
   );
 
+  /**
+   * Validates the initial patterns and returns a cleanup that stops later results from updating
+   * the fields.
+   */
   useEffect(function checkInitialRows() {
     mounted.current = true;
     void checkRows(reviewRows);

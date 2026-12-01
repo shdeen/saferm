@@ -192,9 +192,9 @@ func TestUnreadableMoves(t *testing.T) {
 	}
 }
 
-// lockDirectory removes every permission from the directory. Before the test
-// ends, it restores the permissions of every such directory under the home
-// directory, wherever a delete has put it.
+// lockDirectory removes all permissions from the fixture directory and checks
+// that reading it fails. At test cleanup, it grants owner access to every
+// directory under the test home whose permission bits are zero.
 func lockDirectory(t *testing.T, home, directory string) {
 	t.Helper()
 

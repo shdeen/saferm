@@ -12,20 +12,22 @@ import (
 	"github.com/shdeen/saferm/internal/store"
 )
 
-// Page sizes that List applies.
+// Page sizes govern the desktop history list.
+//   - defaultPageSize: actions per page when the requested size is zero or negative
+//   - maximumPageSize: maximum number of actions per page
 const (
 	defaultPageSize = 20
 	maximumPageSize = 100
 )
 
-// ActionPage contains one page of the actions that match the List filters.
-//
-// Note: the fields are listed by their Go names. The generated TypeScript
-// bindings spell the same fields in a different letter case.
-//   - Total: the number of matching actions across all pages
-//   - Pending: the number of matching actions that are pending
-//   - Page: the 1-based page number, after clamping
-//   - PageSize: the page size that List applied
+// ActionPage contains a page of filtered action history.
+// The list uses Go field names. JSON and TypeScript use lower camel case,
+// so PageSize becomes pageSize.
+//   - Actions: the matching actions on this page
+//   - Total: the number of matching actions on all pages
+//   - Pending: the number of pending actions on all matching pages
+//   - Page: the displayed page number, starting at one
+//   - PageSize: the maximum number of actions on this page
 type ActionPage struct {
 	Actions  []store.Action `json:"actions"`
 	Total    int            `json:"total"`
@@ -34,10 +36,9 @@ type ActionPage struct {
 	PageSize int            `json:"pageSize"`
 }
 
-// List returns one page of the actions that match the type and status filters.
-// Pending actions come first; pending actions and the remaining actions are each
-// ordered newest first. A nonpositive page size becomes 20, a page size above
-// 100 becomes 100, and the page number is clamped to the available pages.
+// List returns a page of matching actions, with pending actions first and IDs
+// descending within each group. It clamps the page number between one and the last
+// page. A nonpositive size selects 20 actions per page, and sizes above 100 select 100.
 func (*OperationService) List(ctx context.Context, actionType, status string, page, pageSize int) (ActionPage, error) {
 	actions, err := listActions(ctx, actionType, status)
 	if err != nil {
@@ -61,9 +62,8 @@ func (*OperationService) List(ctx context.Context, actionType, status string, pa
 	return ActionPage{Actions: actions[startIndex:endIndex], Total: len(actions), Pending: pendingCount, Page: page, PageSize: pageSize}, nil
 }
 
-// listActions returns the actions that match the type and status filters in
-// the order of the history list: pending actions first, and the newest first
-// among the pending actions and among the others.
+// listActions returns matching actions with pending actions first and IDs descending
+// within each group.
 func listActions(ctx context.Context, actionType, status string) ([]store.Action, error) {
 	result, err := saferm.Run(ctx, &saferm.Request{Command: saferm.List, Type: actionType, Status: status})
 	if err != nil {
@@ -75,8 +75,8 @@ func listActions(ctx context.Context, actionType, status string) ([]store.Action
 	return result.Actions, nil
 }
 
-// limitPageSize returns the page size that the history list applies for a
-// requested one: 20 for a nonpositive size, and at most 100.
+// limitPageSize returns the requested number of actions per page, capped at 100. Zero
+// and negative sizes select the default of 20.
 func limitPageSize(pageSize int) int {
 	if pageSize <= 0 {
 		return defaultPageSize
@@ -85,8 +85,9 @@ func limitPageSize(pageSize int) int {
 	return min(pageSize, maximumPageSize)
 }
 
-// compareActions orders pending actions before all other actions, and orders
-// the actions within each of those two groups by descending ID.
+// compareActions returns a negative, zero, or positive value according to the history
+// order of the two actions. Pending actions come first, then descending IDs decide the
+// order within each group.
 //
 //nolint:gocritic // slices.SortFunc requires the slice element type as value parameters.
 func compareActions(firstAction, secondAction store.Action) int {
@@ -104,14 +105,13 @@ func compareActions(firstAction, secondAction store.Action) int {
 	return cmp.Compare(secondAction.ID, firstAction.ID)
 }
 
-// ActionLocation says where the history list shows one action.
-//
-// Note: the fields are listed by their Go names. The generated TypeScript
-// bindings spell the same fields in a different letter case.
-//   - Exists: whether history holds the action
-//   - TypeFilter: the supplied type filter when the action matches it, and empty otherwise
-//   - StatusFilter: the supplied status filter when the action matches it, and empty otherwise
-//   - Page: the 1-based page that holds the action under TypeFilter and StatusFilter
+// ActionLocation identifies the history page and filters that reveal an action.
+// The list uses Go field names. JSON and TypeScript use lower camel case,
+// so TypeFilter becomes typeFilter.
+//   - Exists: whether history contains the action
+//   - TypeFilter: the requested action type if it matches, or an empty filter
+//   - StatusFilter: the requested status if it matches, or an empty filter
+//   - Page: the page number starting at one, or zero for a missing action
 type ActionLocation struct {
 	Exists       bool   `json:"exists"`
 	TypeFilter   string `json:"typeFilter"`
@@ -119,11 +119,9 @@ type ActionLocation struct {
 	Page         int    `json:"page"`
 }
 
-// Locate returns where List shows the action that has the ID, given the type
-// and status filters in use and the page size. A filter that the action does
-// not match is dropped, so that the action is on the returned page under the
-// filters that the location keeps. Locate reports an ID that history does not
-// hold as an action that does not exist, with no error.
+// Locate returns the page containing the action ID at the requested page size. It drops
+// filters that exclude the action and returns an empty location without an error if the
+// action is absent.
 func (*OperationService) Locate(ctx context.Context, actionID int64, actionType, status string, pageSize int) (ActionLocation, error) {
 	viewResult, err := saferm.Run(ctx, &saferm.Request{Command: saferm.View, ID: strconv.FormatInt(actionID, 10)})
 	if errors.Is(err, errs.ErrActionMissing) || (err == nil && len(viewResult.Actions) == 0) {
@@ -165,8 +163,8 @@ func (*OperationService) Locate(ctx context.Context, actionID int64, actionType,
 	return location, nil
 }
 
-// findAction returns the position of the action that has the ID, or -1 when
-// the actions hold none.
+// findAction returns the index of the action with the supplied ID, or -1 if it is
+// absent.
 func findAction(actions []store.Action, actionID int64) int {
 	for actionIndex := range actions {
 		if actions[actionIndex].ID == actionID {

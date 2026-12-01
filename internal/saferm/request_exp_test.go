@@ -32,9 +32,10 @@ import (
 // Test layer: Hardening/adversarial.
 // Test kind: Permanent.
 // What is under test:
-// Missing paths, reasons, IDs, bad filters and decisions, a negative list
-// limit, conflicting config options, and extra arguments return identifiable
-// input errors without a database.
+// A nil request returns ErrInputMissing. Missing required values, invalid IDs,
+// decisions or filters, conflicting config options, unknown commands, and
+// surplus arguments return ErrInputMissing or ErrInputInvalid. None creates the
+// history database.
 func TestInvalidRequests(t *testing.T) {
 	home := configuredHome(t, 30)
 
@@ -163,8 +164,10 @@ func TestInterruptedRecords(t *testing.T) {
 // Test layer: Hardening/adversarial.
 // Test kind: Permanent.
 // What is under test:
-// A destination created after a move request blocks approval without replacing it;
-// a missing source blocks approval; both requests remain pending and may be denied.
+// Approval of a move with a newly occupied destination returns ErrFileExists
+// and preserves both files. Approval of a delete whose source has disappeared
+// reports its absence. Orphan cleanup removes neither record, and the pending
+// delete can still be denied.
 func TestPendingPathChanges(t *testing.T) {
 	home := configuredHome(t, 0)
 	writeConfig(t, home, fmt.Sprintf("trash-path=%q\nretain-period=0\nrequire-review=[%q]\n", filepath.Join(home, "trash"), "**/source"))
@@ -377,6 +380,9 @@ func TestFailedDenialRecording(t *testing.T) {
 	}
 }
 
+// executeSQL runs a statement with the supplied arguments against the test
+// home’s history database and schedules the connection to close at test
+// cleanup.
 func executeSQL(t *testing.T, home, query string, arguments ...any) {
 	t.Helper()
 

@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import wails from '@wailsio/runtime/plugins/vite';
 
+/** Configures the desktop development server, frontend build, and component test environment. */
 export default defineConfig({
   plugins: [react(), wails('./bindings')],
   server: { host: '127.0.0.1', port: 9246, strictPort: true },

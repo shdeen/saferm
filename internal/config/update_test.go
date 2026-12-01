@@ -22,8 +22,10 @@ import (
 // Test class: Expanded.
 // Test layer: Coverage.
 // What is under test:
-// Updating retention creates a configuration using the remaining defaults;
-// subsequent directory and unrestricted review-list edits survive a reload.
+// Setting retention creates an external configuration with the default trash
+// path. A later change to the trash directory and review patterns survives
+// reloading, including empty and repeated patterns, and retains the prior
+// retention period. Supplying an empty pattern list clears it.
 func TestUpdate(t *testing.T) {
 	homeDirectory := t.TempDir()
 	retentionDays := 42
@@ -107,7 +109,9 @@ func TestUpdateRejectsInvalidSettings(t *testing.T) {
 // Test class: Expanded.
 // Test layer: Coverage.
 // What is under test:
-// Home-relative and absolute directories are valid; files, empty paths and absent paths are invalid.
+// An absolute directory and the home-relative directory both exist. A regular
+// file, a child path beneath a regular file, an empty path, and an absent path
+// each return false without an inspection error.
 func TestDirectoryExists(t *testing.T) {
 	homeDirectory := t.TempDir()
 

@@ -7,6 +7,7 @@ import './styles/app.css';
 import { App } from './app/App';
 import { theme } from './app/theme';
 
+/** Mounts the desktop interface with its theme and the system color scheme as the default. */
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <MantineProvider theme={theme} defaultColorScheme="auto">

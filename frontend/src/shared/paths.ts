@@ -1,20 +1,16 @@
-/** One way to print a path: the text of its directories, and the name of the file or folder. */
+/** Contains the directory text and final item name for one display form of a path. */
 export type PathForm = { directory: string; name: string };
 
-/** The character that stands for the directories that a shortened path leaves out. */
+/** Marks the directories omitted from a shortened path. */
 const ellipsis = '…';
 
-/**
- * Matches the root of a Windows path: an extended-length share (`\\?\UNC\server\share\`),
- * an extended-length drive (`\\?\C:\`), a share (`\\server\share\`), or a drive (`C:\`).
- * After the leading backslashes, either slash separates.
- */
+/** Matches ordinary and extended Windows drive and network share prefixes. */
 const windowsRootPattern =
   /^(?:\\\\\?\\UNC\\[^\\/]+[\\/][^\\/]+[\\/]?|\\\\\?\\[A-Za-z]:[\\/]?|\\\\[^\\/?]+[\\/][^\\/]+[\\/]?|[A-Za-z]:[\\/]?)/;
 
 /**
- * Returns the root that the path starts with: `/` for a Unix path, or the drive or the
- * share of a Windows path with its separator. Returns an empty string for a relative path.
+ * Returns the Unix root, Windows drive prefix, or Windows share prefix, including a following
+ * separator when present. Returns an empty string for a path without one of these prefixes.
  */
 export function findPathRoot(path: string): string {
   const windowsMatch = windowsRootPattern.exec(path);
@@ -22,13 +18,12 @@ export function findPathRoot(path: string): string {
   return path.startsWith('/') ? '/' : '';
 }
 
-/** The fewest of its last names that a shorter form of a path keeps: the parent and the name. */
+/** Sets the minimum number of trailing path components to retain when shortening a path. */
 const parentAndName = 2;
 
 /**
- * Returns the position in the path at which each of its names starts, after the root.
- * Only a forward slash separates the names of a Unix path. A backslash and a forward
- * slash both separate the names of a Windows path.
+ * Returns the starting offsets of path components after the root. A backslash separates
+ * components only in a path with a Windows drive or share prefix.
  */
 function listNameStarts(path: string): number[] {
   const pathRoot = findPathRoot(path);
@@ -42,16 +37,9 @@ function listNameStarts(path: string): number[] {
 }
 
 /**
- * Returns the ways to print the path, from the whole path to the shortest form.
- *
- * The first form is the whole path. Each later form replaces one more leading directory
- * with an ellipsis, and the last form holds the ellipsis and the last names that every
- * form keeps: the kept name count of them, and never fewer than the parent and the name.
- * A form that would be no shorter than the one before it is left out, so a path in a
- * root, or in a folder directly under a root, has one form.
- *
- * A shorter form drops the root as well, unless `keepsRoot` is true: then the root stays
- * and the ellipsis follows it, as in `C:\…\drafts\`.
+ * Returns the full path followed by successively shorter forms that replace leading
+ * directories with an ellipsis. Each abbreviation retains at least the parent and item name,
+ * or the requested number of trailing names if larger. The root can optionally be retained.
  */
 export function listPathForms(
   path: string,
@@ -73,9 +61,8 @@ export function listPathForms(
 }
 
 /**
- * Returns how many names the two paths share at their ends, counted back from the last
- * name to the first pair of names that differ. The separators and the roots of the two
- * paths do not count.
+ * Counts matching trailing path components, comparing their text exactly and excluding the
+ * roots.
  */
 export function countSharedEndingNames(firstPath: string, secondPath: string): number {
   const firstStarts = listNameStarts(firstPath);
@@ -95,10 +82,8 @@ export function countSharedEndingNames(firstPath: string, secondPath: string): n
 }
 
 /**
- * Returns the index of the form to print for one path: the first of the form widths that
- * is no wider than the width limit. The form widths run from the whole path to the
- * shortest form. When every form is wider than the limit, the index is that of the
- * shortest form.
+ * Returns the first index whose measured width fits the limit, or the last index when none
+ * fits. Widths are ordered from the full path to its shortest form.
  */
 export function pickPathForm(formWidths: number[], widthLimit: number): number {
   const fittingFormIndex = formWidths.findIndex(function fitsLimit(formWidth) {
@@ -108,10 +93,9 @@ export function pickPathForm(formWidths: number[], widthLimit: number): number {
 }
 
 /**
- * Returns the indexes of the forms to print for the two ends of a move on one line of the
- * given width, with a gap of the given width between them. It starts from the two whole
- * paths and shortens the wider end by one form at a time until the line fits. It returns
- * undefined when the two shortest forms do not fit the line together.
+ * Returns source and destination form indexes that fit the line with the specified gap. It
+ * starts with both full paths and shortens the wider path first when possible. Returns
+ * undefined if even the shortest pair exceeds the available width.
  */
 export function pickMoveForms(
   sourceWidths: number[],

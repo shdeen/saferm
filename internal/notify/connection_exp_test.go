@@ -12,6 +12,9 @@ import (
 // TestInvalidMessages verifies invariant #1: Invalid messages.
 // Test class: Expanded.
 // Test layer: Hardening/adversarial.
+// What is under test:
+// Receive returns a zero action ID and an error for a missing token, an
+// incorrect token, or a negative ID with the correct token.
 func TestInvalidMessages(t *testing.T) {
 	listener, err := Listen(t.Context(), t.TempDir())
 	if err != nil {

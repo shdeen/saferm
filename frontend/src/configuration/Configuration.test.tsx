@@ -24,6 +24,7 @@ vi.mock('../bridge/operations', function mockSettingsBridge() {
   };
 });
 
+/** Provides the configuration returned by the default settings stub. */
 const storedSettings = {
   trashPath: '/trash',
   retainPeriod: 30,
@@ -33,9 +34,12 @@ const storedSettings = {
   path: '/config.toml',
   external: true,
 };
+/** Records reset requests from the settings form. */
 const perform = vi.fn();
+/** Records the errors that the settings page reports. */
 const onFailure = vi.fn();
 
+/** Starts the simulated clock and supplies responses for reading, validating, and saving settings. */
 beforeEach(function prepareSettings() {
   vi.useFakeTimers();
   onFailure.mockReset();
@@ -57,11 +61,13 @@ beforeEach(function prepareSettings() {
   vi.mocked(openConfiguration).mockResolvedValue(undefined);
 });
 
+/** Unmounts the settings editor and restores real timers. */
 afterEach(function restoreTimers() {
   cleanup();
   vi.useRealTimers();
 });
 
+/** Mounts the settings editor and waits for its initial updates. */
 async function renderSettings() {
   await act(async function mountSettings() {
     render(
@@ -72,6 +78,7 @@ async function renderSettings() {
   });
 }
 
+/** Advances the simulated clock by the supplied milliseconds and flushes resulting updates. */
 async function advanceTime(milliseconds: number) {
   await act(async function advanceTimers() {
     await vi.advanceTimersByTimeAsync(milliseconds);

@@ -5,30 +5,28 @@ import {
   Version,
 } from '../../bindings/github.com/shdeen/saferm/cmd/saferm-app/windowservice';
 
-/** What a launch of the application asks the interface to show, generated from Go. */
+/** Identifies the action, question, or failure that a desktop launch asks the window to show. */
 export type { Activation } from '../../bindings/github.com/shdeen/saferm/cmd/saferm-app/desktop/models';
 
 /**
- * Returns what the most recent launch of the application asked the interface to show: an
- * action to reveal, with the question or the diagnostic that a notification's decision
- * left. Its ID is zero when there is nothing to show. Each activation is returned once.
+ * Takes the latest desktop activation and clears it. An ID of zero means no action was
+ * requested.
  */
 export const takeReview = TakeReview;
-/** Returns the version of the running build. */
+/** Returns the running build’s version or the unset label when the version is unavailable. */
 export const getVersion = Version;
 /** Opens the SafeRM documentation in the default browser. */
 export const openDocumentation = OpenDocumentation;
 /**
- * Calls the handler each time another launch activates the running application.
- * Returns the function that unsubscribes the handler.
+ * Subscribes the handler to desktop review events and returns a function that removes the
+ * subscription.
  */
 export function onReview(handler: () => void): () => void {
   return Events.On('saferm:review', handler);
 }
 /**
- * Calls the handler with the text of each failure that the application reports outside
- * of a request, as a menu command that failed does. Returns the function that
- * unsubscribes the handler.
+ * Subscribes the handler to failure messages from the desktop and returns a function that
+ * removes the subscription.
  */
 export function onFailure(handler: (failure: string) => void): () => void {
   return Events.On('saferm:failure', function receiveFailure(event) {

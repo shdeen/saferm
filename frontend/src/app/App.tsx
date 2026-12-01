@@ -18,7 +18,7 @@ import { useOperationHistory } from '../operations/useOperationHistory';
 import { useOperationRequest } from '../operations/useOperationRequest';
 import { appstrings, formatText } from '../shared/text';
 
-/** The one dialog that the application shows, if any. */
+/** Identifies the current operation dialog and the action, request, or message that it displays. */
 type AppDialog =
   | { kind: 'delete' | 'move' | 'cleanup' }
   | { kind: 'restore'; action: Action }
@@ -27,11 +27,8 @@ type AppDialog =
   | { kind: 'message'; message: OutcomeMessage };
 
 /**
- * Composes the sidebar, the operation history, dialogs, and configuration. It shows at most
- * one dialog: a form gives way to the question or the message that its request leads
- * to. When a launch of the application names an action, it closes the dialog that is
- * open and shows that action's row. A failure that is reported outside of a request is
- * shown alone, and closing it returns to the dialog that was open.
+ * Renders the current desktop section and operation dialog. It listens for desktop launches
+ * and failures, and presents responses to operation requests.
  */
 export function App() {
   const [section, setSection] = useState('operations');
@@ -43,16 +40,23 @@ export function App() {
   const operation = useOperationRequest();
   const historyState = useOperationHistory(operation.revision);
   const currentHistory = useRef(historyState);
-  /** Counts the launches that showed something, each of which supersedes the requests then running. */
+  /**
+   * Counts displayed activations so a request can detect a newer launch before presenting its
+   * response.
+   */
   const shownLaunches = useRef(0);
   useEffect(
+    /**
+     * Makes the latest history filters and paging controls available to the desktop launch
+     * handler.
+     */
     function rememberHistory() {
       currentHistory.current = historyState;
     },
     [historyState],
   );
 
-  /** Asks the history list to scroll the action's row into view and focus it. */
+  /** Requests keyboard focus for the history row with the given action ID. */
   function focusRow(actionID: number) {
     setFocusRequest(function nextRequest(previousRequest) {
       return { actionID, sequence: (previousRequest?.sequence ?? 0) + 1 };
@@ -60,15 +64,9 @@ export function App() {
   }
 
   /**
-   * Shows what a response leaves for the user: the question of a confirmation, with the
-   * request that it belongs to, or the message of any other outcome that has one. A
-   * decision that was carried out closes the disclosed review and returns focus to the
-   * decided row.
-   *
-   * A response of a request that a launch superseded asks no question and moves no
-   * focus, because the launch has shown another record since. Its message is shown as a
-   * reported failure, so that an error and a partial result of work that was done are
-   * not lost, and the dialog that the launch opened returns when the message is closed.
+   * Displays a confirmation or message for the request. A completed review decision closes the
+   * details and focuses its action. If a later launch has taken precedence, only the response
+   * message is shown over the current dialog.
    */
   function present(request: Partial<Request>, response: OperationResponse, isSuperseded = false) {
     if (response.outcome === Outcome.Confirmation && response.result.confirmation) {
@@ -85,7 +83,10 @@ export function App() {
     else if (message) setReportedFailure(message);
   }
 
-  /** Closes the dialog that made the request, runs the request, and presents its response. */
+  /**
+   * Closes the dialog and submits the operation request. It presents the response when the
+   * request finishes.
+   */
   async function submit(request: Partial<Request>) {
     setDialog(undefined);
     const launchesBefore = shownLaunches.current;
@@ -93,38 +94,31 @@ export function App() {
     if (response) present(request, response, shownLaunches.current !== launchesBefore);
   }
 
-  /**
-   * Shows the text of a failure that no dialog's own request produced, such as a
-   * settings save or a menu command that failed. The dialog that is open stays as it is
-   * and returns when the message is closed.
-   */
+  /** Displays the failure message over the current dialog until dismissed. */
   const reportFailure = useCallback(function reportFailure(failure: string) {
     setReportedFailure(describeOutcome({ result: {}, error: failure, outcome: Outcome.Failed }));
   }, []);
 
   useEffect(
+    /**
+     * Subscribes to failures reported by the desktop and returns the function that
+     * unsubscribes.
+     */
     function receiveFailures() {
       return onFailure(reportFailure);
     },
     [reportFailure],
   );
 
+  /** Reads the initial review request and subscribes to later desktop launches until unmount. */
   useEffect(function receiveActivations() {
     let active = true;
     let latestActivation = 0;
     let handOvers: Promise<void> = Promise.resolve();
     /**
-     * Shows what a launch asked to show, in place of any dialog or reported failure that
-     * is open. It reveals the named action on its page, under the filters that include
-     * it, and then asks the question or shows the diagnostic that came with the launch.
-     *
-     * The question is asked only while every action that it decides is still pending;
-     * otherwise the row shows the controls that now apply. When the named action cannot
-     * be looked up, or one of the decided actions cannot be read, a message names that
-     * action and the cause and says that the decision was not carried out, and nothing
-     * is asked. A diagnostic is shown also when its action cannot be revealed, together
-     * with the reason. An action that history no longer holds is named in a message. A
-     * later launch supersedes one that is still being looked up.
+     * Looks up the action named by a desktop launch and reveals it in history when available.
+     * It reports lookup or decision failures and shows a confirmation only if the actions
+     * still await a decision. A newer activation takes precedence.
      */
     async function showActivation(activation: Activation, currentActivation: number) {
       const decision = {
@@ -227,8 +221,8 @@ export function App() {
       }
     }
     /**
-     * Takes what the most recent launch asked to show and starts showing it. A take
-     * that returns nothing leaves everything as it is.
+     * Reads the latest desktop activation and starts displaying it if it names an action.
+     * Reports a failed read while the app is mounted.
      */
     async function takeActivation() {
       try {
@@ -239,12 +233,13 @@ export function App() {
         if (active) reportFailure(String(error));
       }
     }
-    /** Takes the launches one after another, so that they are shown in their order. */
+    /** Queues a read of the latest desktop activation after earlier reads finish. */
     function receiveActivation() {
       handOvers = handOvers.then(takeActivation);
     }
     const unsubscribe = onReview(receiveActivation);
     receiveActivation();
+    /** Ignores any outstanding lookups and removes the desktop launch subscription. */
     return function stopActivations() {
       active = false;
       unsubscribe();
@@ -260,9 +255,11 @@ export function App() {
 
   const isDialogHidden = Boolean(reportedFailure);
 
+  /** Dismisses the current dialog when no operation request is running. */
   function closeDialog() {
     if (!operation.busy) setDialog(undefined);
   }
+  /** Adds or removes the action ID from the selection for permanent deletion. */
   function select(actionID: number, selected: boolean) {
     setSelectedIDs(function updateSelection(previousIDs) {
       return selected

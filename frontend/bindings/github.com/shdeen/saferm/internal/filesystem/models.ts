@@ -6,14 +6,14 @@
 import * as fs$0 from "../../../../../io/fs/models.js";
 
 /**
- * ObservedItem describes the item at a path as it was at one moment, so that a
- * later observation of the path can tell whether the path still holds the same
- * unchanged item.
- *   - Path: the path that was observed
- *   - Identity: the identity that the volume gives the item, which no other item on the volume has at the same time
- *   - Type: the item's type bits, which are zero for a regular file
- *   - ModifiedAt: the item's modification time, at the volume's precision
- *   - Size: the length in bytes of a regular file, and zero for any other item
+ * ObservedItem records the identity and metadata of an item at the time of
+ * inspection. JSON and TypeScript lowercase the first letter of the listed Go
+ * field names, as in modifiedAt.
+ *   - Path: the path that was inspected.
+ *   - Identity: the filesystem identifier of the item on its volume.
+ *   - Type: the file type bits, or zero for a regular file.
+ *   - ModifiedAt: the modification time reported by the filesystem, expressed in UTC.
+ *   - Size: the number of bytes in a regular file, or zero for another item type.
  */
 export interface ObservedItem {
     "path": string;

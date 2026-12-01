@@ -9,14 +9,13 @@ import * as saferm$0 from "../../internal/saferm/models.js";
 import * as store$0 from "../../internal/store/models.js";
 
 /**
- * ActionLocation says where the history list shows one action.
- * 
- * Note: the fields are listed by their Go names. The generated TypeScript
- * bindings spell the same fields in a different letter case.
- *   - Exists: whether history holds the action
- *   - TypeFilter: the supplied type filter when the action matches it, and empty otherwise
- *   - StatusFilter: the supplied status filter when the action matches it, and empty otherwise
- *   - Page: the 1-based page that holds the action under TypeFilter and StatusFilter
+ * ActionLocation identifies the history page and filters that reveal an action.
+ * The list uses Go field names. JSON and TypeScript use lower camel case,
+ * so TypeFilter becomes typeFilter.
+ *   - Exists: whether history contains the action
+ *   - TypeFilter: the requested action type if it matches, or an empty filter
+ *   - StatusFilter: the requested status if it matches, or an empty filter
+ *   - Page: the page number starting at one, or zero for a missing action
  */
 export interface ActionLocation {
     "exists": boolean;
@@ -26,14 +25,14 @@ export interface ActionLocation {
 }
 
 /**
- * ActionPage contains one page of the actions that match the List filters.
- * 
- * Note: the fields are listed by their Go names. The generated TypeScript
- * bindings spell the same fields in a different letter case.
- *   - Total: the number of matching actions across all pages
- *   - Pending: the number of matching actions that are pending
- *   - Page: the 1-based page number, after clamping
- *   - PageSize: the page size that List applied
+ * ActionPage contains a page of filtered action history.
+ * The list uses Go field names. JSON and TypeScript use lower camel case,
+ * so PageSize becomes pageSize.
+ *   - Actions: the matching actions on this page
+ *   - Total: the number of matching actions on all pages
+ *   - Pending: the number of pending actions on all matching pages
+ *   - Page: the displayed page number, starting at one
+ *   - PageSize: the maximum number of actions on this page
  */
 export interface ActionPage {
     "actions": store$0.Action[] | null;
@@ -44,9 +43,13 @@ export interface ActionPage {
 }
 
 /**
- * OperationResponse carries an operation's result together with its error
- * message, which is empty on success, and its outcome. A Go error return would
- * make Wails reject the call and discard the result.
+ * OperationResponse contains the result of a desktop request, including partial results
+ * on failure.
+ * The list uses Go field names. JSON and TypeScript use lower camel case,
+ * so Outcome becomes outcome.
+ *   - Result: the data returned by the operation
+ *   - Error: the error message, or an empty string on success
+ *   - Outcome: the status of the request
  */
 export interface OperationResponse {
     "result": saferm$0.Result;
@@ -55,7 +58,7 @@ export interface OperationResponse {
 }
 
 /**
- * Outcome names what became of a request that Run carried out.
+ * Outcome identifies the result of a desktop request.
  */
 export enum Outcome {
     /**
@@ -64,12 +67,12 @@ export enum Outcome {
     $zero = "",
 
     /**
-     * Outcomes of a request.
-     *   - Completed: the request finished, or it looked something up
-     *   - Confirmation: nothing changed, and Result.Confirmation holds the question to ask first
-     *   - Pending: the request awaits a review decision: the delete or move that it asked for was saved pending, or its restore waits for the pending delete of the item at the original path
-     *   - Canceled: the request was canceled before it finished
-     *   - Failed: the request reported an error, which Result's actions and problems may accompany
+     * Desktop request outcomes describe what the caller should display.
+     *   - Completed: the request succeeded
+     *   - Confirmation: the request needs an answer to the question in the result
+     *   - Pending: the requested action or a deletion required for restore awaits review
+     *   - Canceled: the request was canceled or its deadline expired
+     *   - Failed: the request returned another error
      */
     Completed = "completed",
     Confirmation = "confirmation",

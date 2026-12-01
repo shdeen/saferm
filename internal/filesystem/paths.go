@@ -12,11 +12,11 @@ import (
 	"github.com/shdeen/saferm/internal/errs"
 )
 
-// Resolve returns the absolute form of a path, expanding a leading ~ to the
-// home directory and resolving the symbolic links in its parent directories. A
-// symbolic link in the final component stays unresolved, and trailing components
-// that do not exist are kept as given. It returns ErrInputMissing for a blank
-// path and ErrPathResolve when an existing parent is not a directory.
+// Resolve returns an absolute path after expanding a leading home-directory
+// abbreviation and resolving symbolic links in existing parent directories. It
+// keeps the final component and any missing parents. Blank input returns
+// ErrInputMissing, and a parent that cannot be resolved as a directory returns
+// ErrPathResolve.
 func Resolve(path, home string) (string, error) {
 	if strings.TrimSpace(path) == "" {
 		return "", fmt.Errorf("%w", errs.ErrInputMissing)
@@ -81,11 +81,9 @@ func Contains(directory, candidate string) bool {
 	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
 }
 
-// containsFile reports whether the directory holds the candidate path at any
-// depth. It compares the directory with each existing ancestor of the path as
-// files, so it also recognizes a directory that the path reaches under another
-// name: another spelling on a volume that ignores letter case, or a symbolic
-// link.
+// containsFile reports whether any existing parent of the candidate path
+// identifies the supplied directory, including through a symbolic link or
+// another spelling of its name.
 func containsFile(directoryInfo os.FileInfo, candidate string) bool {
 	for ancestor := filepath.Dir(candidate); ; ancestor = filepath.Dir(ancestor) {
 		if ancestorInfo, err := os.Stat(ancestor); err == nil && os.SameFile(directoryInfo, ancestorInfo) {
@@ -98,13 +96,10 @@ func containsFile(directoryInfo os.FileInfo, candidate string) bool {
 	}
 }
 
-// CheckTransfer verifies that the source can be transferred to the destination
-// and returns the source's file information. It returns ErrFileOverlap when the
-// two paths are the same, when one contains the other, and when both name the
-// same file, as two spellings do on a volume that ignores letter case and as
-// two hard links do. A directory contains a path that reaches it under another
-// name as well. It returns ErrFileExists when the destination is occupied by
-// another item and overwriting is not allowed.
+// CheckTransfer returns the source item’s file information if the paths permit
+// a transfer. It rejects overlapping paths and paths that identify the same
+// item. An occupied destination returns ErrFileExists unless overwriting is
+// allowed.
 func CheckTransfer(source, destination string, overwrite bool) (os.FileInfo, error) {
 	sourceInfo, err := os.Lstat(source)
 	if err != nil {
@@ -135,13 +130,10 @@ func CheckTransfer(source, destination string, overwrite bool) (os.FileInfo, err
 	return sourceInfo, nil
 }
 
-// ResolveMove returns the path that receives a moved source. A file moved to
-// an existing directory, or to a symbolic link that points to one, is received
-// by the item of the file's own name inside that directory. Every other move
-// is received by the destination itself: a move to a path that is free or that
-// holds a file, and a move of a directory, of a symbolic link, or of a source
-// that cannot be inspected, which CheckTransfer reports. Both paths are
-// resolved paths. ResolveMove changes no files.
+// ResolveMove returns the destination for a move between two resolved paths.
+// For a source that is neither a directory nor a symbolic link and a
+// destination that names a directory, it resolves the source name inside that
+// directory. Otherwise it returns the supplied destination.
 func ResolveMove(source, destination string) (string, error) {
 	if sourceInfo, err := os.Lstat(source); err == nil && !sourceInfo.IsDir() && sourceInfo.Mode()&os.ModeSymlink == 0 {
 		if destinationInfo, err := os.Stat(destination); err == nil && destinationInfo.IsDir() {
@@ -167,7 +159,9 @@ func ExpandHome(path, home string) string {
 	return filepath.FromSlash(path)
 }
 
-// PrivateDirectoryMode and PrivateFileMode restrict new SafeRM data to its owner.
+// Permissions for newly created private SafeRM data.
+//   - PrivateDirectoryMode: the owner may read, write, and enter the directory.
+//   - PrivateFileMode: the owner may read and write the file.
 const (
 	PrivateDirectoryMode os.FileMode = 0o700
 	PrivateFileMode      os.FileMode = 0o600

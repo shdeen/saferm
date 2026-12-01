@@ -7,6 +7,8 @@ import sys
 
 
 def macos_bundle(bundle):
+    """Check the app and embedded notifier at the supplied bundle path for their expected identities,
+    executable architectures, and valid signatures. Print a confirmation on success."""
     app = Path(bundle).resolve(strict=True)
     notifier = app / 'Contents/Library/LoginItems/SafeRM Notify.app'
     with (app / 'Contents/Info.plist').open('rb') as document:

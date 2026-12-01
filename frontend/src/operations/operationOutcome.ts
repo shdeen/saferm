@@ -1,13 +1,14 @@
 import { Outcome, type Action, type OperationResponse } from '../bridge/operations';
 import { appstrings, formatText } from '../shared/text';
 
-/** What one dialog tells the user about a request: a title, its paragraphs, and the actions of the result. */
+/** Contains the title, paragraphs, and actions displayed in an operation message. */
 export type OutcomeMessage = {
   title: string;
   paragraphs: string[];
   actions: Action[];
 };
 
+/** Maps operation outcomes to titles for the message dialog. */
 const outcomeTitles: Record<string, string> = {
   [Outcome.Completed]: appstrings.appName,
   [Outcome.Pending]: appstrings.requestPending,
@@ -16,12 +17,9 @@ const outcomeTitles: Record<string, string> = {
 };
 
 /**
- * Returns the message for the response of a request, or undefined when the response
- * leaves nothing to tell. The message holds the error, each problem, the notice, and the
- * number of removed history records, whichever the response has. A response with an
- * error also lists the actions of its result, so that a failure shows what it left
- * recorded. A request that finished or was saved pending without any of these has no
- * message. A question is not a message.
+ * Builds a message from the response’s error, problems, notice, and count of removed records.
+ * Includes returned actions when there is an error. Returns undefined for a confirmation or a
+ * response with no message text.
  */
 export function describeOutcome(response: OperationResponse): OutcomeMessage | undefined {
   const { result, error, outcome } = response;

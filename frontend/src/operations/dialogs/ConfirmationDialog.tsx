@@ -4,15 +4,12 @@ import { appstrings } from '../../shared/text';
 import type { Confirmation } from '../../bridge/operations';
 import { WholePath } from '../PathText';
 
-/** The placeholder that a question's template holds where the path belongs. */
+/** Marks where the literal path belongs in a confirmation prompt. */
 const pathPlaceholder = '{{.Path}}';
 
 /**
- * Asks the question of a confirmation and waits for the user to confirm or cancel. It
- * substitutes the IDs in the question's template and sets the literal path in the place
- * that the template gives it, as an element of its own that wraps between the path's
- * names. A question whose template names no path shows the path below it, so that the
- * path appears once. Cancel has the focus when the question opens.
+ * Displays the confirmation prompt with its IDs and literal path. When the template omits the
+ * path, the dialog displays it below the question. Cancel receives initial focus.
  */
 export function ConfirmationDialog({
   confirmation,

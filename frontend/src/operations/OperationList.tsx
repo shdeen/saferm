@@ -18,9 +18,13 @@ import { IconControl } from '../shared/IconControl';
 import { appstrings, formatText } from '../shared/text';
 import type { useOperationHistory } from './useOperationHistory';
 
-/** Names the row that should hold keyboard focus. Each new request has a higher sequence. */
+/** Identifies the action to focus and distinguishes successive requests for the same action. */
 export type RowFocusRequest = { actionID: number; sequence: number };
 
+/**
+ * Supplies the current history page, selection, focus request, and handlers for actions in the
+ * list.
+ */
 type OperationListProps = {
   historyState: ReturnType<typeof useOperationHistory>;
   busy: boolean;
@@ -35,17 +39,14 @@ type OperationListProps = {
   onToggleDetails: (action: Action) => void;
   onDecision: (action: Action, decision: string) => void;
   onRestore: (action: Action) => void;
-  /** Requests permanent deletion of the selected actions. */
+  /** Requests permanent deletion of the selected actions’ trash items. */
   onPurgeSelected: () => void;
 };
 
 /**
- * Shows the operation history: a toolbar with the filters and, while actions are
- * selected, the control that permanently deletes them; the rows under their column
- * headings; and the range of the page with the size of a page and the named controls that
- * turn the page. It scrolls the row of a focus request into view and focuses it once that
- * row is on the page, and it returns focus to that row after a refresh, until focus moves
- * to something outside the row.
+ * Renders a filterable page of operation history with selection and navigation controls. It
+ * scrolls the requested action into view and restores focus on refresh until focus moves
+ * elsewhere.
  */
 export function OperationList(props: OperationListProps) {
   const { historyState, selectedIDs, focusRequest } = props;
@@ -53,7 +54,12 @@ export function OperationList(props: OperationListProps) {
   const intendedRowID = useRef<number | undefined>(undefined);
   const scrolledSequence = useRef(0);
 
+  /**
+   * Tracks focus changes that can cancel the request to focus a history action. Returns a
+   * function that removes the listener.
+   */
   useEffect(function trackFocus() {
+    /** Clears the saved action ID when keyboard focus moves outside its history row. */
     function forgetRowOnOtherFocus(event: FocusEvent) {
       if (intendedRowID.current === undefined) return;
       const intendedRow = document.getElementById(formatRowID(intendedRowID.current));
@@ -67,6 +73,10 @@ export function OperationList(props: OperationListProps) {
   }, []);
 
   useEffect(
+    /**
+     * Scrolls a newly requested action into view when available and restores its focus after
+     * history refreshes.
+     */
     function focusIntendedRow() {
       if (focusRequest && focusRequest.sequence !== scrolledSequence.current)
         intendedRowID.current = focusRequest.actionID;
@@ -190,9 +200,8 @@ function HiddenHeading({ columnName, className }: { columnName: string; classNam
 }
 
 /**
- * Shows the status and type filters, the control that permanently deletes the selected
- * actions while any are selected, the sort order, the pending and total counts, and the
- * refresh control.
+ * Renders history filters, counts, and the refresh button. A selection adds the command to
+ * permanently delete the selected trash items.
  */
 function OperationToolbar({
   historyState,
@@ -272,7 +281,7 @@ function OperationToolbar({
   );
 }
 
-/** Shows the message for an empty history, worded for whether a filter is applied. */
+/** Shows the empty-history message for the current filters. */
 function EmptyHistory({ filtered }: { filtered: boolean }) {
   return (
     <div className="empty-state">

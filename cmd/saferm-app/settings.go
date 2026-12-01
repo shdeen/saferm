@@ -24,8 +24,8 @@ func (*OperationService) UpdateSettings(ctx context.Context, changes config.Sett
 	return config.Update(ctx, homeDirectory, &changes)
 }
 
-// DirectoryExists reports whether the supplied path names an existing
-// directory, as config.DirectoryExists determines it.
+// DirectoryExists checks whether the supplied path identifies an existing directory for
+// the current user.
 func (*OperationService) DirectoryExists(directoryPath string) (bool, error) {
 	homeDirectory, err := config.Home()
 	if err != nil {
@@ -35,8 +35,7 @@ func (*OperationService) DirectoryExists(directoryPath string) (bool, error) {
 	return config.DirectoryExists(homeDirectory, directoryPath)
 }
 
-// RuleMalformed reports whether the review pattern is malformed, as
-// review.Malformed determines it.
+// RuleMalformed reports whether a review pattern has invalid syntax.
 func (*OperationService) RuleMalformed(pattern string) bool {
 	return review.Malformed(pattern)
 }

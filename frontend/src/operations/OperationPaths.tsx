@@ -12,21 +12,25 @@ import {
 import { appstrings } from '../shared/text';
 import { PathText } from './PathText';
 
-/** Pixels that the arrow between the two ends of a move takes on a line, with the space around it. */
+/** Reserves space in pixels for a move’s arrow and its surrounding gap. */
 const arrowSpace = 30;
 
-/** Pixels added to a measured form, so that a rounding difference cannot wrap its line. */
+/** Adds a rounding allowance in pixels to each measured path width. */
 const widthMargin = 2;
 
-/** The form that each path is printed in, and whether the destination is under the source. */
+/**
+ * Identifies the selected source and destination forms and whether they appear on separate
+ * lines.
+ */
 type FormChoice = { sourceIndex: number; destinationIndex: number; isStacked: boolean };
 
-/** The choice that prints both paths whole on one line. */
+/** Selects the full paths on one line before the available width is known. */
 const wholePaths: FormChoice = { sourceIndex: 0, destinationIndex: 0, isStacked: false };
 
 /**
- * Returns the width in pixels of each form in the fonts of the line: the line's own weight
- * for the directories, and the weight of its `--path-name-weight` property for the name.
+ * Returns the widths of the path forms in pixels, including the rounding allowance. It sets
+ * the supplied canvas context’s font to the element’s directory and item fonts while
+ * measuring.
  */
 function measureForms(
   canvasContext: CanvasRenderingContext2D,
@@ -46,20 +50,9 @@ function measureForms(
 }
 
 /**
- * Prints the source path of an action and, for a move, an arrow and the destination path.
- *
- * Each path is printed once, whole when it fits the line. A path that does not fit is
- * printed as an ellipsis and the longest run of its last directories that fits, and never
- * without its entire parent and name, which wrap when they are wider than the line. A
- * shortened path can take keyboard focus, and focus or the pointer shows the whole path;
- * assistive technology reads the whole path in its place.
- *
- * The two ends of a move share one line when a pair of their forms fits it. Otherwise the
- * destination is under the source. Their shortened forms never look the same: they keep
- * the drive or share when the two ends are on different ones. On one drive or share,
- * when the parents and the names of the two ends match, they keep the nearest folder in
- * which the two ends differ, with every name after it. Until the width of the line is
- * known, both paths are printed whole.
+ * Displays the source and optional destination within the available width. When shortening a
+ * move’s paths, it retains different roots or the first differing directory above a shared
+ * suffix. Shortened paths show their full text on focus or hover.
  */
 export function OperationPaths({ source, destination }: { source: string; destination?: string }) {
   const lineElement = useRef<HTMLDivElement>(null);
@@ -91,6 +84,10 @@ export function OperationPaths({ source, destination }: { source: string; destin
     [destination, keepsRoot, keptNameCount],
   );
 
+  /**
+   * Observes the space available for path text and returns a function that disconnects the
+   * observer.
+   */
   useLayoutEffect(function observeLine() {
     const observer = new ResizeObserver(function readWidth(entries) {
       setLineWidth(entries[0].contentRect.width);
@@ -101,7 +98,9 @@ export function OperationPaths({ source, destination }: { source: string; destin
     };
   }, []);
 
+  /** Subscribes to completed font loads and returns a function that removes the listener. */
   useEffect(function measureAgainAfterFontLoads() {
+    /** Records a completed font load so the displayed paths can be measured again. */
     function countFontLoad() {
       setFontLoads(function nextCount(previousCount) {
         return previousCount + 1;
@@ -114,6 +113,10 @@ export function OperationPaths({ source, destination }: { source: string; destin
   }, []);
 
   useLayoutEffect(
+    /**
+     * Selects path abbreviations for the current width and fonts and stacks move paths when
+     * they cannot share a line.
+     */
     function chooseForms() {
       if (lineWidth > 0)
         canvasContext.current ??= document.createElement('canvas').getContext('2d');
@@ -175,9 +178,8 @@ export function OperationPaths({ source, destination }: { source: string; destin
 }
 
 /**
- * Prints the form of the path at the index, or its shortest form when the index is past
- * the last one. A form that is shorter than the path shows the whole path in a tooltip
- * and holds it for assistive technology.
+ * Renders the requested path form, using the shortest one for an index beyond the list. A
+ * shortened form exposes the full path to assistive technology and in a tooltip.
  */
 function FittedPath({
   path,

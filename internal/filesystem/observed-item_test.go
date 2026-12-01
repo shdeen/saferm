@@ -109,9 +109,9 @@ func TestObservedItems(t *testing.T) {
 	}
 }
 
-// observeChanged returns the observation of the item at the path after the
-// named change, and reports the change when the earlier observation still
-// matches it.
+// observeChanged inspects the path after the named change and returns the
+// observation. It reports a test failure if inspection fails or the earlier
+// observation still matches.
 func observeChanged(t *testing.T, earlier *ObservedItem, path, change string) ObservedItem {
 	t.Helper()
 

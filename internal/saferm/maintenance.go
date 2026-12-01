@@ -11,10 +11,9 @@ import (
 	"github.com/shdeen/saferm/internal/store"
 )
 
-// purge permanently removes the trash item of each requested action through
-// purgeAction. It records each failure as a problem in the result, in its
-// literal form, continues with the remaining actions, and returns
-// ErrBatchPartial when any failed.
+// purge calls purgeAction for each requested ID and returns the resulting
+// actions and diagnostics. A failed lookup or purge adds a problem and
+// processing continues. It returns ErrBatchPartial if any problems occurred.
 func purge(ctx context.Context, request *Request, home string, settings *config.Settings, history *store.History) (Result, error) {
 	result := Result{Actions: make([]store.Action, 0, len(request.IDs))}
 	for _, idText := range request.IDs {
@@ -43,10 +42,9 @@ func purge(ctx context.Context, request *Request, home string, settings *config.
 	return result, nil
 }
 
-// purgeAction permanently removes the trash item of a completed or failed
-// delete and records the action as purged. It returns ErrActionBusy for an
-// action in progress, ErrActionResolved for any other type or status, and
-// ErrFileMissing when the trash item does not exist.
+// purgeAction claims a completed or failed delete, removes its trash item, and
+// records the outcome in history and in the supplied action. It returns the
+// recorded result or an error if the action or item is ineligible.
 func purgeAction(ctx context.Context, home string, settings *config.Settings, history *store.History, action *store.Action) (Result, error) {
 	if action.InProgress {
 		return Result{}, fmt.Errorf("%d: %w", action.ID, errs.ErrActionBusy)
@@ -79,10 +77,9 @@ func purgeAction(ctx context.Context, home string, settings *config.Settings, hi
 	return finishAction(ctx, history, action, store.Purged, err)
 }
 
-// cleanup deletes the history record of every action that cleanupEligible
-// accepts and returns the IDs of the deleted records. It removes no files. It
-// records each failure as a problem in the result, in its literal form, and
-// returns ErrBatchPartial when any occurred.
+// cleanup deletes eligible records from history and returns their IDs. It
+// collects inspection and deletion failures in the result and returns
+// ErrBatchPartial if any occurred.
 func cleanup(ctx context.Context, request *Request, home string, settings *config.Settings, history *store.History) (Result, error) {
 	days, err := settings.Retention()
 	if err != nil {
@@ -119,13 +116,11 @@ func cleanup(ctx context.Context, request *Request, home string, settings *confi
 	return result, nil
 }
 
-// cleanupEligible reports whether cleanup may delete the action's record, given
-// the retention period in days and whether orphaned records are included:
-//   - a pending action is never eligible
-//   - a restored, purged, or denied action is eligible once the retention period has passed since it was resolved
-//   - a completed or failed action is decided by inspectRecovery
-//
-// It returns ErrActionBusy for an action in progress.
+// cleanupEligible reports whether the action’s history record may be deleted
+// under the supplied retention period and orphan policy. In-progress actions
+// return ErrActionBusy, pending actions are retained, and restored, purged, or
+// denied actions require an expired resolution time. For completed and failed
+// actions it also checks recovery paths.
 func cleanupEligible(action *store.Action, home string, settings *config.Settings, days int, orphans bool) (bool, error) {
 	if action.InProgress {
 		return false, fmt.Errorf("%d: %w", action.ID, errs.ErrActionBusy)
@@ -143,14 +138,12 @@ func cleanupEligible(action *store.Action, home string, settings *config.Setting
 	return inspectRecovery(action, home, settings, expired, orphans)
 }
 
-// inspectRecovery reports whether cleanup may delete the record of a completed
-// or failed action. The answer depends on whether the retention period has
-// expired, whether orphaned records are included, and whether an item exists
-// at the path that storedDestination returns:
-//   - a completed action whose item is missing is eligible when orphaned records are included
-//   - any other completed move is eligible once expired, and any other completed delete is not eligible
-//   - a failed action whose item exists is not eligible
-//   - any other failed action is eligible once expired, or when orphaned records are included and its source is also missing
+// inspectRecovery reports whether a completed or failed action’s record can be
+// removed, given expiry and whether cleanup includes orphans. An expired
+// completed move qualifies, as does any completed action with a missing
+// destination when orphans are included. A failed action qualifies only if its
+// destination is missing and either it has expired or orphan cleanup finds its
+// source missing too.
 func inspectRecovery(action *store.Action, home string, settings *config.Settings, expired, orphans bool) (bool, error) {
 	destination, err := storedDestination(action, home, settings)
 	if err != nil {

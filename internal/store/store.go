@@ -47,9 +47,8 @@ type History struct {
 	path string
 }
 
-// Open opens the history database at the path, creating the file, its
-// directory, and the history tables when they are absent. It upgrades existing
-// tables transactionally, serializing concurrent openers before inspection.
+// Open returns the action history at the supplied database path. It creates
+// missing directories and tables and upgrades older tables in a transaction.
 func Open(ctx context.Context, path string) (*History, error) {
 	if err := os.MkdirAll(filepath.Dir(path), filesystem.PrivateDirectoryMode); err != nil {
 		return nil, fmt.Errorf("%q: %w: %w", path, errs.ErrDatabaseOpen, err)
@@ -112,9 +111,9 @@ func (history *History) Create(ctx context.Context, action *Action) (resultErr e
 	return nil
 }
 
-// CreatePair saves a pending move and its occupying delete in one transaction,
-// giving the move the lower ID and recording the delete as its blocker. It
-// updates the supplied actions only after commit; failures expose no new IDs.
+// CreatePair saves a move and its occupying delete in one transaction. After
+// commit, it updates both supplied actions with IDs and timestamps and sets the
+// move’s blocker ID to the delete’s higher ID.
 func (history *History) CreatePair(ctx context.Context, moved, deleted *Action) (resultErr error) {
 	transaction, err := history.database.BeginTx(ctx, nil)
 	if err != nil {
@@ -156,9 +155,8 @@ func (history *History) List(ctx context.Context, actionType string, status int)
 	return readActions(actionRows, history.path)
 }
 
-// PendingDependents returns pending actions that name blockerID, in creation
-// order. The query is drained and closed before returning so callers can claim
-// and finish the returned actions on the history's one connection.
+// PendingDependents returns the pending actions that reference the supplied
+// blocker ID, in creation order.
 func (history *History) PendingDependents(ctx context.Context, blockerID int64) ([]Action, error) {
 	actionRows, err := history.database.QueryContext(ctx, selectActions+` WHERE a.blocker_id=? AND a.status=? ORDER BY a.action_id`, blockerID, Pending)
 	if err != nil {
@@ -168,7 +166,8 @@ func (history *History) PendingDependents(ctx context.Context, blockerID int64) 
 	return readActions(actionRows, history.path)
 }
 
-// Get returns the action that has the ID, or ErrActionMissing.
+// Get returns the action with the supplied ID. It returns an error wrapping
+// ErrActionMissing if the ID does not exist.
 func (history *History) Get(ctx context.Context, id int64) (Action, error) {
 	action, err := scanAction(history.database.QueryRowContext(ctx, selectActions+` WHERE a.action_id=?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -179,9 +178,9 @@ func (history *History) Get(ctx context.Context, id int64) (Action, error) {
 }
 
 // Claim marks the stored action as in progress with the supplied operation and
-// decision, and updates the supplied action to match. It returns ErrActionBusy
-// when the stored action is already in progress or has changed since the
-// supplied action was read.
+// decision. On success it updates the supplied action to match. If the record
+// is absent, already claimed, or has changed since it was read, Claim returns
+// an error wrapping ErrActionBusy.
 func (history *History) Claim(ctx context.Context, action *Action, operation, decision string) error {
 	updated := time.Now().UTC()
 
@@ -199,12 +198,10 @@ func (history *History) Claim(ctx context.Context, action *Action, operation, de
 	return nil
 }
 
-// ClaimUnchanged claims the action as Claim does, for an operation that
-// applies only to the unchanged item of the action's request. It first takes
-// the database to itself, which waits for every other reader and writer, then
-// marks the action, checks the source as checkSource describes, and saves the
-// mark. Nothing can therefore delay the claim after the source is checked. On
-// any error, the stored action and the supplied action stay as they were.
+// ClaimUnchanged records the operation and decision in an exclusive transaction
+// that checks the action against its recorded source observation. On success it
+// updates the supplied action with its claim, decision, operation, and
+// timestamp.
 func (history *History) ClaimUnchanged(ctx context.Context, action *Action, operation, decision string) error {
 	connection, err := history.database.Conn(ctx)
 	if err != nil {
@@ -225,11 +222,10 @@ func (history *History) ClaimUnchanged(ctx context.Context, action *Action, oper
 	return nil
 }
 
-// claimExclusively marks the stored action as in progress inside an exclusive
-// transaction on the connection, once the action's source passes checkSource,
-// and returns the time of the mark. It rolls the transaction back on any
-// error, also for a canceled request, so that the connection never keeps an
-// open transaction.
+// claimExclusively marks the stored action as in progress on the supplied
+// connection, checks its source, and returns the claim time after committing.
+// If the claim, check, or commit fails, it attempts to roll back even if the
+// context was canceled.
 func claimExclusively(ctx context.Context, connection *sql.Conn, action *Action, operation, decision string) (time.Time, error) {
 	if _, err := connection.ExecContext(ctx, `BEGIN EXCLUSIVE`); err != nil {
 		return time.Time{}, fmt.Errorf("%d: %w: %w", action.ID, errs.ErrDatabaseWrite, err)
@@ -261,9 +257,9 @@ func claimExclusively(ctx context.Context, connection *sql.Conn, action *Action,
 	return updated, nil
 }
 
-// checkSource returns ErrFileChanged when the item at the action's source no
-// longer matches the observation that the action was saved with. An action
-// that holds no observation passes: its request stands as it was recorded.
+// checkSource returns nil if no source observation was saved or if the current
+// item matches it. It returns the inspection error if the item cannot be
+// inspected, or an error wrapping ErrFileChanged if it differs.
 func checkSource(action *Action) error {
 	if action.ObservedSource == nil {
 		return nil
@@ -281,11 +277,10 @@ func checkSource(action *Action) error {
 	return nil
 }
 
-// Finish records the final status of an operation on the action, clears the
-// in-progress mark, and updates the supplied action to match. It appends a
-// non-nil failure to the action's diagnostics. An action that was never stored
-// is created with that outcome instead. Finish returns ErrActionBusy when the
-// stored action is not in progress or has changed since it was claimed.
+// Finish records the supplied status and diagnostic, clears the claim, and
+// updates the supplied action. A previously stored action must still hold the
+// same claim. For a new action, Finish sets its outcome before attempting to
+// insert it.
 func (history *History) Finish(ctx context.Context, action *Action, status int, failure error) error {
 	resolvedAction := *action
 	resolvedAction.Resolve(status, failure)
@@ -311,17 +306,17 @@ func (history *History) Finish(ctx context.Context, action *Action, status int, 
 	return nil
 }
 
-// closeRows closes the query result and joins a failure to close it into the
-// error that resultErr points to.
+// closeRows closes the action query and appends any close failure to the
+// caller’s result error.
 func closeRows(actionRows *sql.Rows, databasePath string, resultErr *error) {
 	if err := actionRows.Close(); err != nil {
 		*resultErr = errors.Join(*resultErr, fmt.Errorf("%q: %w: %w", databasePath, errs.ErrDatabaseRead, err))
 	}
 }
 
-// Delete removes the stored action and its deleted or moved record. It returns
-// ErrActionBusy when the stored action is in progress or has changed since the
-// supplied action was read.
+// Delete removes the stored action and its delete or move details in one
+// transaction. It returns an error wrapping ErrActionBusy if the record is
+// absent, in progress, or has changed since it was read.
 func (history *History) Delete(ctx context.Context, action *Action) (resultErr error) {
 	transaction, err := history.database.BeginTx(ctx, nil)
 	if err != nil {
@@ -345,17 +340,16 @@ func (history *History) Delete(ctx context.Context, action *Action) (resultErr e
 	return nil
 }
 
-// rollback rolls back the transaction unless it has already ended, and joins a
-// rollback failure into the error that resultErr points to.
+// rollback rolls back an open transaction and appends any rollback failure to
+// the caller’s result error.
 func rollback(transaction *sql.Tx, databasePath string, resultErr *error) {
 	if err := transaction.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
 		*resultErr = errors.Join(*resultErr, fmt.Errorf("%q: %w: %w", databasePath, errs.ErrDatabaseWrite, err))
 	}
 }
 
-// upgrade creates or extends the actual schema while an immediate transaction
-// holds SQLite's write reservation. Existing records and the ID sequence stay
-// in their original tables.
+// upgrade creates the history tables and adds any missing blocker and source
+// observation columns in one transaction.
 func (history *History) upgrade(ctx context.Context) (resultErr error) {
 	transaction, err := history.database.BeginTx(ctx, nil)
 	if err != nil {
@@ -390,8 +384,9 @@ func (history *History) upgrade(ctx context.Context) (resultErr error) {
 	return nil
 }
 
-// insertAction inserts an action and its operation-specific details within the
-// caller's transaction. Its action must be a private copy until commit succeeds.
+// insertAction inserts the supplied action and its delete or move details in
+// the caller’s transaction. It sets the supplied action’s creation and update
+// times, then assigns its ID after the history record is inserted.
 func insertAction(ctx context.Context, transaction *sql.Tx, action *Action) error {
 	action.CreatedAt = time.Now().UTC()
 	action.UpdatedAt = action.CreatedAt
@@ -458,8 +453,9 @@ func readActions(actionRows *sql.Rows, databasePath string) (actions []Action, r
 	return actions, nil
 }
 
-// changedAction returns ErrActionBusy unless the statement changed exactly one
-// stored action.
+// changedAction checks how many records the statement changed. It returns
+// ErrActionBusy for a count other than one and ErrDatabaseWrite if the count is
+// unavailable.
 func changedAction(result sql.Result, actionID int64) error {
 	count, err := result.RowsAffected()
 	if err != nil {
@@ -473,13 +469,14 @@ func changedAction(result sql.Result, actionID int64) error {
 	return nil
 }
 
-// sqlScanner is the Scan method that *sql.Row and *sql.Rows share.
+// sqlScanner reads the column values of one action record.
 type sqlScanner interface {
+	// Scan copies each column value into its corresponding destination.
 	Scan(destinations ...any) error
 }
 
-// scanAction reads one action from a result of the selectActions query and
-// parses its timestamps.
+// scanAction returns the action decoded from the current database record,
+// including its timestamps and any stored source observation.
 func scanAction(scanner sqlScanner) (Action, error) {
 	var (
 		action                                     Action

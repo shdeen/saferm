@@ -35,18 +35,10 @@ func DirectoryExists(home, directoryPath string) (bool, error) {
 	return fileInfo.IsDir(), nil
 }
 
-// Update applies the non-nil TrashPath, RetainPeriod, ListLimit, CLINoNotify,
-// and RequireReview of the changes to the loaded settings, writes the result to
-// the configuration file, and returns it. A setting that the changes leave nil
-// keeps its loaded value, so a ListLimit of zero and a CLINoNotify of false
-// are changes, and a nil one is none. An empty RequireReview that is not nil
-// clears the review rules. When the changes contain none of the five, Update
-// returns the loaded settings without writing. The written file holds the
-// value in effect for every setting, so a value that Load could not apply is
-// replaced there by the value that took its place.
-//
-// Update returns ErrConfigInvalid for a trash path that is not an existing
-// directory, for a negative retention period, and for a negative list limit.
+// Update returns the settings under the supplied home directory after applying
+// the requested changes. If any configurable field is non-nil, it writes all
+// resulting settings to disk, including defaults used for rejected values. An
+// empty review pattern list clears the rules.
 func Update(ctx context.Context, home string, changes *Settings) (Settings, error) {
 	settings, err := Load(home)
 	if err != nil {
@@ -84,8 +76,9 @@ func Update(ctx context.Context, home string, changes *Settings) (Settings, erro
 	return settings, nil
 }
 
-// applySettingsChanges validates each non-nil field of the changes and copies
-// it into the settings.
+// applySettingsChanges validates each supplied change and updates the
+// corresponding field in the destination settings. Changes applied before a
+// validation failure remain in the destination.
 func applySettingsChanges(home string, settings, changes *Settings) error {
 	if changes.TrashPath != nil {
 		directoryExists, err := DirectoryExists(home, *changes.TrashPath)

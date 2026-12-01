@@ -383,20 +383,15 @@ func TestNoCommand(t *testing.T) {
 // Test class: Core.
 // Test kind: Permanent.
 // What is under test:
-// History holds three deletes and the configured list limit is one. The text
-// list shows only the newest delete and the catalog count of 1 of 3; with a
-// limit of 2 it shows the two newest and the count of 2 of 3; with a limit of
-// 3 or of 0 it shows all three and no count. A shown action is recognized by
-// the name of its file. The limit flag works before and after the JSON flag. As JSON, the list is an array of all three, oldest
-// first, with no limit and with a limit of 0, and an array of the two newest,
-// newest first, with a limit of 2. A limit with leading zeroes is read as a
-// decimal number. A limit that is a word, negative, a fraction, written with
-// a hexadecimal prefix, too large for a number, empty, or missing returns the
-// invalid-input error, writes a diagnostic, and writes no result. The
-// diagnostic is JSON when the JSON flag was read: before a limit that the
-// command line cannot hold as a whole number, and before or after a negative
-// limit. It is text without the JSON flag and when the flag follows a limit
-// that is no whole number.
+// Of three completed deletes, text shows the newest matches up to the configured or
+// explicit limit. It reports the number shown and total only when matches are
+// omitted. Zero includes all three. Decimal limits allow leading zeroes. JSON returns
+// all three oldest first by default or at zero. A positive limit returns the newest
+// first regardless of JSON flag placement. Missing, empty, negative, fractional,
+// hexadecimal, overflowing, and nonnumeric limits return ErrInputInvalid, write a
+// diagnostic, and produce no result. For a negative limit either JSON flag position
+// produces JSON diagnostics. For an unparseable value only a preceding JSON flag
+// does.
 func TestListLimit(t *testing.T) {
 	home := configuredCLIHome(t)
 	configPath := filepath.Join(home, config.Directory, config.Filename)
@@ -500,15 +495,12 @@ func TestListLimit(t *testing.T) {
 // Test class: Core.
 // Test kind: Permanent.
 // What is under test:
-// With a configuration file that cannot be decoded, the version command, the
-// --version switch, and the -v switch each return no error, write nothing to
-// the error stream, and write the same single line that ends in a newline.
-// The version command with the JSON flag writes a JSON object that holds the
-// text of that line. Either version switch followed by the configuration
-// setup command returns the invalid-input error, writes a diagnostic and no
-// result, and leaves the configuration file as it was. Either switch followed
-// by that command's help option writes the command's help page. Afterwards the SafeRM
-// directory holds only the configuration file, with its bytes unchanged.
+// The version command and both root version switches produce the same nonempty line
+// even with malformed settings. JSON version output contains that line without its
+// newline. Each root switch with config --setup --reset returns ErrInputInvalid,
+// writes a diagnostic, and produces no result. With config --help it prints config
+// help. The configuration remains the only file in the SafeRM directory and its
+// contents stay intact.
 func TestVersionForms(t *testing.T) {
 	home := cliHome(t)
 	configPath := filepath.Join(home, config.Directory, config.Filename)
@@ -573,8 +565,8 @@ func TestVersionForms(t *testing.T) {
 // Test layer: Coverage.
 // Test kind: Permanent.
 // What is under test:
-// Each flag placement yields the same source, reason, requester, and local
-// JSON choice. Parser-only callbacks keep file operations outside this unit test.
+// A delete with the options before, between, or after its positional arguments parses
+// the same source, reason, requester, and JSON flag.
 func TestFlagPlacement(t *testing.T) {
 	for _, arguments := range [][]string{
 		{"saferm", "delete", "--json", "--requester", "agent", "source", "reason"},
@@ -653,6 +645,8 @@ func TestOptionScope(t *testing.T) {
 	}
 }
 
+// inspectParsedDelete reports a test failure if the delete command lost its source,
+// reason, requester, or JSON flag. It returns nil to the command runner.
 func inspectParsedDelete(_ context.Context, command *cli.Command) error {
 	command.Metadata["test"].(*testing.T).Helper()
 	t := command.Metadata["test"].(*testing.T)
@@ -664,6 +658,8 @@ func inspectParsedDelete(_ context.Context, command *cli.Command) error {
 	return nil
 }
 
+// cliHome sets the test’s home directory to a temporary directory and returns its
+// resolved path.
 // Test class: Core: Helper.
 func cliHome(t *testing.T) string {
 	t.Helper()
@@ -679,6 +675,8 @@ func cliHome(t *testing.T) string {
 	return home
 }
 
+// configuredCLIHome creates a temporary test home with a trash directory setting, zero
+// retention, and a review rule for protected files. It returns the home path.
 // Test class: Core: Helper.
 func configuredCLIHome(t *testing.T) string {
 	t.Helper()
@@ -694,6 +692,9 @@ func configuredCLIHome(t *testing.T) string {
 	return home
 }
 
+// invokeCLI runs the supplied command arguments with scripted input and returns
+// standard output. It reports a test failure on a command error, empty output, or
+// invalid JSON when JSON was requested.
 // Test class: Core: Helper.
 func invokeCLI(t *testing.T, input string, asJSON bool, arguments ...string) string {
 	t.Helper()
@@ -727,6 +728,9 @@ func invokeCLI(t *testing.T, input string, asJSON bool, arguments ...string) str
 	return output.String()
 }
 
+// invokeUnfinished runs the supplied command arguments with scripted input and returns
+// standard output. It checks for ErrCommandUnfinished, a nonempty result in the
+// requested format, and no duplicate diagnostic for that error.
 // Test class: Core: Helper.
 func invokeUnfinished(t *testing.T, input string, asJSON bool, arguments ...string) string {
 	t.Helper()
@@ -760,6 +764,8 @@ func invokeUnfinished(t *testing.T, input string, asJSON bool, arguments ...stri
 	return output.String()
 }
 
+// writeCLIFile writes the given contents to the test path and stops the test on
+// failure.
 // Test class: Core: Helper.
 func writeCLIFile(t *testing.T, path, contents string) {
 	t.Helper()
@@ -769,6 +775,8 @@ func writeCLIFile(t *testing.T, path, contents string) {
 	}
 }
 
+// assertCLIFile checks that the file at the given path contains exactly the supplied
+// text.
 // Test class: Core: Helper.
 func assertCLIFile(t *testing.T, path, contents string) {
 	t.Helper()
@@ -779,6 +787,8 @@ func assertCLIFile(t *testing.T, path, contents string) {
 	}
 }
 
+// latestCLIAction returns the most recently recorded action. If listing fails or
+// history is empty, it reports a test failure and returns an empty action.
 // Test class: Core: Helper.
 func latestCLIAction(t *testing.T) store.Action {
 	t.Helper()

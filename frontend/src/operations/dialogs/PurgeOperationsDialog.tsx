@@ -4,7 +4,10 @@ import { appstrings } from '../../shared/text';
 import { WholePath } from '../PathText';
 import type { OperationDialogProps } from './OperationDialogProps';
 
-/** Lists the actions whose items would be permanently deleted and hands over the request to delete them. */
+/**
+ * Lists the selected actions by ID and source path and submits their IDs for permanent
+ * deletion of the trash items.
+ */
 export function PurgeOperationsDialog({
   actions,
   busy,

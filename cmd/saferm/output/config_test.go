@@ -18,12 +18,14 @@ import (
 )
 
 // TestConfigurationLayout verifies invariant #1: Configuration layout.
-// Test class: Core.
+// Test class: Expanded.
+// Test layer: Coverage.
 // Test kind: Permanent.
 // What is under test:
-// The active configuration has its catalog title and separator, aligned labels,
-// and complete values that fit within 60 terminal columns, including wide text.
-// These properties hold for templates checked out with LF or CRLF line endings.
+// With either LF or CRLF templates, the configuration title and separator precede the
+// labeled source, trash, retention, and review settings. Values retain their complete
+// text across aligned continuation lines, and every displayed line fits in 60
+// terminal columns.
 func TestConfigurationLayout(t *testing.T) {
 	for _, lineEnding := range []struct{ caseName, newline string }{{"LF", "\n"}, {"CRLF", "\r\n"}} {
 		t.Run(lineEnding.caseName, func(t *testing.T) {
@@ -74,11 +76,13 @@ func TestConfigurationLayout(t *testing.T) {
 }
 
 // TestConfigurationPresence verifies invariant #2: Configuration presence.
-// Test class: Core.
+// Test class: Expanded.
+// Test layer: Coverage.
 // Test kind: Permanent.
 // What is under test:
-// The embedded source is identified; absent settings remain unset; explicitly
-// empty paths and rule lists display the empty marker, and zero days stays zero.
+// The display labels the embedded configuration source. Missing settings show the
+// unset marker, an empty path or explicitly empty rule list shows the empty marker,
+// and zero retention displays as 0.
 func TestConfigurationPresence(t *testing.T) {
 	emptyPath := ""
 
@@ -109,6 +113,7 @@ func TestConfigurationPresence(t *testing.T) {
 // TestConfigurationInvalidValues verifies invariant #3: Replaced values.
 // Test class: Expanded.
 // Test layer: Coverage.
+// Test kind: Permanent.
 // What is under test:
 // A trash path or retention period that replaced a value from the file is
 // followed by the catalog error naming that value, and the other setting shows
@@ -176,7 +181,8 @@ func invalidValueWords(t *testing.T, invalidValue string) string {
 	return strings.Join(strings.Fields(errorText), " ")
 }
 
-// Test class: Core: Helper.
+// assertConfigurationField checks the named setting’s label alignment and compares its
+// complete displayed value, including continuation lines, with the supplied value.
 func assertConfigurationField(t *testing.T, configurationText, labelKey, configuredValue string) {
 	t.Helper()
 

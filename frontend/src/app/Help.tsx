@@ -4,13 +4,13 @@ import { getVersion, openDocumentation } from '../bridge/desktop';
 import { appstrings, formatText } from '../shared/text';
 
 /**
- * Shows the version of the running build, the control that opens the documentation in
- * the default browser, and the help sections from the product copy. It reports a
- * failure to read the version or to open the documentation through `onFailure`.
+ * Displays help topics, the running version, and a button to open the documentation. Reports
+ * errors from the version lookup or from opening the documentation.
  */
 export function Help({ onFailure }: { onFailure: (failure: string) => void }) {
   const [version, setVersion] = useState('');
   useEffect(
+    /** Requests the running version and returns a cleanup function that ignores a late response. */
     function loadVersion() {
       let mounted = true;
       getVersion()
@@ -27,6 +27,7 @@ export function Help({ onFailure }: { onFailure: (failure: string) => void }) {
     [onFailure],
   );
 
+  /** Asks the desktop to open the documentation and reports an error if it fails. */
   async function learnMore() {
     try {
       await openDocumentation();

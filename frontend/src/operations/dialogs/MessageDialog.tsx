@@ -4,10 +4,8 @@ import { statusLabel } from '../operationStatus';
 import { appstrings, formatText } from '../../shared/text';
 
 /**
- * Shows what a request left to tell: its paragraphs, then one line for each action of
- * its result with the action's ID and status. An action that history could not record
- * has no ID, so its line is followed by its source and by where its item now is: the
- * destination of a move, or the trash item and the trash directory of a delete.
+ * Displays the response message and the status of each returned action. Actions without a
+ * history ID also show their available source, destination, and trash locations.
  */
 export function MessageDialog({
   message,

@@ -33,8 +33,8 @@ import (
 // Test class: Core.
 // Test kind: Permanent.
 // What is under test:
-// The default configuration renders as valid structured JSON and contains the
-// values decoded from the embedded source without reading malformed active TOML.
+// With a malformed active configuration, requesting the defaults returns valid JSON
+// without error. The decoded trash path matches the embedded default.
 func TestDefaultJSON(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -229,16 +229,13 @@ func TestRestorePendingOutput(t *testing.T) {
 // Test class: Core.
 // Test kind: Permanent.
 // What is under test:
-// In text and in JSON: a delete of a protected file returns the unfinished
-// error, writes the pending action with its ID to the output, and writes
-// nothing to the error stream. A move to an occupied path whose question is
-// answered no, answered with an empty line, or left unanswered returns the
-// unfinished error, writes the question to the error stream and the
-// cancellation notice to the output, and leaves both files and history as
-// they were; answered yes, it returns no error and replaces the occupant.
-// Viewing the pending action, listing it, denying it, deleting an unprotected
-// file, and a setup request for a configuration that exists each return no
-// error and write their result.
+// In text and JSON, a protected delete returns ErrCommandUnfinished and writes its
+// pending ID and source without a diagnostic. Answering no, submitting the default
+// no, or reaching EOF during a replacement returns the same error, prompts on the
+// error stream, writes a cancellation notice, and preserves both files and history.
+// Yes completes the replacement. Viewing, listing, or denying the pending action,
+// deleting an unprotected file, and running setup with existing settings each succeed
+// with output.
 func TestUnfinishedCommands(t *testing.T) {
 	for _, asJSON := range []bool{false, true} {
 		t.Run("json="+strconv.FormatBool(asJSON), func(t *testing.T) {
@@ -347,9 +344,9 @@ func TestUnfinishedCommands(t *testing.T) {
 // Test layer: Coverage.
 // Test kind: Permanent.
 // What is under test:
-// A newline accepts a yes default, y and yes accept, n declines, EOF declines,
-// and a no default declines an empty submission. The prompt includes the catalog
-// question and the terminal hint for the actual default.
+// A complete y or yes, in either case, confirms. A blank line uses the supplied
+// default. A refusal or an incomplete line declines. The error stream contains the
+// catalog question and the hint for that default.
 func TestConfirmation(t *testing.T) {
 	for _, testCase := range []struct {
 		input                string
@@ -386,17 +383,13 @@ func TestConfirmation(t *testing.T) {
 // Test class: Core.
 // Test kind: Permanent.
 // What is under test:
-// History holds 47 deletes interleaved with moves, the newest record being a
-// move, and each list asks for completed deletes. The text list holds the
-// names of the newest deletes by ID and of no other delete: twenty with a
-// limit of twenty, three with a limit of three, and all 47 with no limit,
-// with a limit of 47, of 48, and of the largest integer. A text list that
-// leaves deletes out ends with the catalog count of the deletes shown and of
-// the 47 that match, and a text list of all 47 holds no such count. The JSON
-// list holds all 47, oldest first, with no limit, and the newest deletes,
-// newest first, with a positive limit: five with a limit of five, and all 47
-// with a limit of 48. No list holds a move. A list whose two filters match
-// nothing is text that names no file, and an empty array as JSON.
+// The list filters 47 completed deletes from interleaved moves. Text includes only
+// the newest matching IDs up to the limit and appends the shown and matching counts
+// only when it omits actions. Zero, 47, and larger limits include all deletes. JSON
+// without a limit orders all matches oldest first. With a positive limit it orders
+// the newest matches first, even when the limit exceeds 47. Unmatched type and status
+// filters yield a nonempty text message without a moving filename and an empty JSON
+// array.
 func TestListSelection(t *testing.T) {
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -512,20 +505,13 @@ func TestListSelection(t *testing.T) {
 // Test class: Core.
 // Test kind: Permanent.
 // What is under test:
-// History holds eight deletes, of which the third and the sixth are pending.
-// The text list holds one line for each action that it shows, in this order:
-// the two pending deletes, older first, then the most recent of the six
-// completed deletes, oldest first. With no limit, with a limit of eight, and
-// with a limit of twenty it shows all eight and no count. With a limit of
-// five it shows the two pending deletes and the three newest completed ones,
-// and with a limit of three the two pending deletes and the newest completed
-// one. With a limit of two it shows the two pending deletes and no other, and
-// with a limit of one only the newer pending delete. A list of completed
-// deletes with a limit of two shows the two newest, older first, and a list
-// of pending deletes with a limit of one shows the newer of them. A list that
-// leaves deletes out ends with the catalog count
-// of the deletes shown and of the deletes that match, directly after its last
-// action, and a list of every match holds no such count.
+// Out of two pending and six completed deletes, text fills a positive limit with the
+// newest pending actions, then the newest completed actions. It displays pending
+// actions first and each group oldest first. A limit of one keeps only the newest
+// pending delete, two keeps both, three or five adds completed deletes, and zero or
+// at least eight includes all actions. Status filters restrict both selection and
+// counts. Only a truncated list prints the shown and matching counts immediately
+// after its last action.
 func TestListOrder(t *testing.T) {
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

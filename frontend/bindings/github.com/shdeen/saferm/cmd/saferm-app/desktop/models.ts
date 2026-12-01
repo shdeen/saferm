@@ -6,14 +6,14 @@
 import * as saferm$0 from "../../../internal/saferm/models.js";
 
 /**
- * Activation is what a launch of the GUI asks the application to show.
- * 
- * Note: the fields are listed by their Go names. The generated TypeScript
- * bindings spell the same fields in a different letter case.
- *   - ID: the action to reveal in the history list, or zero when the launch names none
- *   - Decision: store.ApproveDecision or store.DenyDecision, when a notification's decision on the action needs the question in Result.Confirmation; empty otherwise
- *   - Failure: the diagnostic of a notification's decision that already failed; empty otherwise
- *   - Result: what the notification's decision returned: the question for a Decision, or the partial result that came with a Failure
+ * Activation describes the action and any notification response that a desktop launch
+ * asks the GUI to show.
+ * The list uses Go field names. JSON and TypeScript use lower camel case,
+ * so ID becomes id.
+ *   - ID: the requested action ID, or zero for an ordinary launch
+ *   - Decision: the decision to confirm, if any
+ *   - Failure: the error message from a failed decision, if any
+ *   - Result: the operation result accompanying the decision or failure
  */
 export interface Activation {
     "id": number;

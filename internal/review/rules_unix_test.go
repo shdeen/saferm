@@ -204,16 +204,11 @@ func TestUnreadableContents(t *testing.T) {
 // Test layer: Coverage.
 // Test kind: Permanent.
 // What is under test:
-// The file "My Docs/More Docs/My Doc.docx" has three neighbors, each with a
-// backslash before the space in one of the three names. Three patterns write
-// that backslash in the first directory name, in the later directory name, and
-// in the final name. Each must protect exactly the items that the pattern
-// without a backslash protects: the file, and none of the neighbors.
-//
-// Further cases name one pattern, one item, and whether the pattern must
-// protect the item: a backslash in a directory name before a final name and
-// before a wildcard, and a doubled backslash for a directory whose real name
-// holds a backslash.
+// Escaping a space in the first directory, a later directory, or the final name
+// matches the literal space and excludes names that contain a backslash there.
+// This holds for a literal final name and for a wildcard. A doubled backslash
+// matches a directory name containing a backslash and excludes the
+// corresponding plain directory name.
 func TestBackslashPositions(t *testing.T) {
 	root, home := fixtureRoot(t)
 	nestedFile := filepath.Join(home, "My Docs", "More Docs", "My Doc.docx")

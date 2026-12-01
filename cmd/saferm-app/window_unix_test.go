@@ -113,13 +113,13 @@ func TestMissingOpener(t *testing.T) {
 	}
 }
 
-// failureRecorder receives the failure events that the application emits.
+// failureRecorder collects failure events from the application.
+//   - failures: channel for the error text of each event
 type failureRecorder struct {
-	// failures receives the text of each failure event.
 	failures chan string
 }
 
-// receive passes on the text that a failure event carries.
+// receive sends the event’s text to the recorder’s failures channel.
 func (recorder failureRecorder) receive(event *application.CustomEvent) {
 	failure, _ := event.Data.(string)
 	recorder.failures <- failure

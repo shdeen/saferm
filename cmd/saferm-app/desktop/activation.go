@@ -17,7 +17,11 @@ import (
 	"github.com/urfave/cli/v3"
 )
 
-// Names of the options that name an activation on the GUI's command line.
+// Launch options carry a review request to the desktop application.
+//   - optionReview: the action ID to show
+//   - optionDecision: the decision that needs confirmation
+//   - optionFailure: the diagnostic from a failed decision
+//   - optionResult: the JSON result accompanying a decision or failure
 const (
 	optionReview   = "review"
 	optionDecision = "decision"
@@ -25,14 +29,14 @@ const (
 	optionResult   = "result"
 )
 
-// Activation is what a launch of the GUI asks the application to show.
-//
-// Note: the fields are listed by their Go names. The generated TypeScript
-// bindings spell the same fields in a different letter case.
-//   - ID: the action to reveal in the history list, or zero when the launch names none
-//   - Decision: store.ApproveDecision or store.DenyDecision, when a notification's decision on the action needs the question in Result.Confirmation; empty otherwise
-//   - Failure: the diagnostic of a notification's decision that already failed; empty otherwise
-//   - Result: what the notification's decision returned: the question for a Decision, or the partial result that came with a Failure
+// Activation describes the action and any notification response that a desktop launch
+// asks the GUI to show.
+// The list uses Go field names. JSON and TypeScript use lower camel case,
+// so ID becomes id.
+//   - ID: the requested action ID, or zero for an ordinary launch
+//   - Decision: the decision to confirm, if any
+//   - Failure: the error message from a failed decision, if any
+//   - Result: the operation result accompanying the decision or failure
 type Activation struct {
 	ID       int64         `json:"id"`
 	Decision string        `json:"decision"`
@@ -40,13 +44,10 @@ type Activation struct {
 	Result   saferm.Result `json:"result"`
 }
 
-// ParseActivation returns the activation that a command line of the GUI
-// names. The command line starts with the program's name and has the form
-// "--review <id> [--decision <approve|deny> | --failure <diagnostic>]
-// [--result <JSON of a saferm.Result>]". It returns the empty activation for
-// any other command line: one without a positive ID, with a decision that is
-// neither approve nor deny, with both a decision and a failure, with a result
-// that is no JSON document, or with a surplus argument.
+// ParseActivation reads the program name, positive --review ID, and optional
+// --decision, --failure, and --result arguments. It returns an empty activation for
+// invalid input, including a decision other than approve or deny, a decision combined
+// with a failure message, or a result that cannot be decoded.
 func ParseActivation(commandLine []string) Activation {
 	launchCommand := &cli.Command{
 		Flags: []cli.Flag{
@@ -78,8 +79,7 @@ func ParseActivation(commandLine []string) Activation {
 	return activation
 }
 
-// acceptLaunch is the action of the command line that ParseActivation reads.
-// It does nothing, because ParseActivation reads the parsed options itself.
+// acceptLaunch accepts the parsed launch command and returns nil.
 func acceptLaunch(context.Context, *cli.Command) error { return nil }
 
 // formatArguments returns the command-line arguments that name the activation, in
@@ -107,10 +107,9 @@ func (activation *Activation) formatArguments() ([]string, error) {
 	return append(arguments, "--"+optionResult+"="+string(encodedResult)), nil
 }
 
-// Open starts the GUI executable that is packaged with the running SafeRM
-// Notify, with the arguments that name the activation. A GUI that is already
-// running receives them instead. It returns ErrInputInvalid for an activation
-// without a positive ID.
+// Open starts the desktop executable packaged with SafeRM Notify, passing the supplied
+// activation as launch arguments. It returns ErrInputInvalid for a nonpositive action
+// ID or an error if the launch fails.
 func Open(activation *Activation) error {
 	if activation.ID <= 0 {
 		return fmt.Errorf("%d: %w", activation.ID, errs.ErrInputInvalid)

@@ -3,7 +3,7 @@ package frontend
 
 import "embed"
 
-// Assets contains the built frontend files of the dist directory.
+// Assets exposes the embedded dist directory and its contents.
 //
 //go:embed all:dist
 var Assets embed.FS

@@ -3,7 +3,7 @@ package store
 // Invariants tested:
 //  1. Storage failures: Closed or corrupt storage returns identifiable errors without partial records.
 //  2. Pair rollback: Any rejected pair write or commit saves neither action and exposes no assigned ID.
-//  3. Claims for unchanged items: A claim for the unchanged item of a request holds the database to itself before it checks the source, so no other connection can delay the claim after the check.
+//  3. Claims for unchanged items: Checking the source requires an exclusive claim transaction. A competing reader can prevent that transaction from starting.
 
 import (
 	"database/sql"
@@ -22,8 +22,12 @@ import (
 // Test layer: Hardening/adversarial.
 // Test kind: Permanent.
 // What is under test:
-// Missing IDs, corrupted timestamps, and operations on a closed connection return
-// the appropriate errors. Failed reads never produce an apparently valid action.
+// A missing ID returns ErrActionMissing. A corrupt timestamp produces
+// ErrDatabaseRead for both a single action lookup and a list. After the
+// database closes, listing actions or pending dependents returns
+// ErrDatabaseRead. Creating a pair, creating an action, claiming, finishing,
+// and deleting return ErrDatabaseWrite, and a failed pair insertion assigns
+// neither ID.
 func TestStorageFailures(t *testing.T) {
 	history := openHistory(t)
 	if _, err := history.Get(t.Context(), 1); !errors.Is(err, errs.ErrActionMissing) {

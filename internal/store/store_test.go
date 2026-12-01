@@ -27,8 +27,10 @@ import (
 // Test layer: Coverage.
 // Test kind: Permanent.
 // What is under test:
-// A duplicate trash identity rolls back its action insertion. Deleting an action
-// cascades to its deletion record; moved records persist with their own paths.
+// Creating a delete with a duplicate trash ID returns ErrDatabaseWrite and adds
+// no action. Removing the original delete removes its details as well. A move
+// remains readable with the original paths and nonzero creation and update
+// times.
 func TestActionTransactions(t *testing.T) {
 	history := openHistory(t)
 
@@ -160,8 +162,8 @@ func TestClaimExclusion(t *testing.T) {
 // Test layer: Coverage.
 // Test kind: Permanent.
 // What is under test:
-// A failed operation records a diagnostic. A later successful restoration retains
-// that diagnostic while recording the new status and resolution time.
+// A failed move records a nonempty diagnostic. After a successful restore,
+// rereading the action shows its restored status and the original diagnostic.
 func TestFailureHistory(t *testing.T) {
 	history := openHistory(t)
 
@@ -237,12 +239,12 @@ func TestActionIDsNeverReused(t *testing.T) {
 // Test layer: Coverage.
 // Test kind: Permanent.
 // What is under test:
-// A saved pair has the move's lower ID and the delete as blocker. Each action
-// is read back with the observed source that it was saved with, and the move,
-// saved without one, with none. Pending
-// dependents include only unresolved matches, and their query releases the
-// connection before claiming or finishing. Deleting blocker history preserves
-// the reference and never permits reuse of its ID.
+// Saving the pair gives the move the lower ID and links it to the delete.
+// Reading it back preserves the delete’s source observation and the move’s
+// absent observation. The dependent query returns the move while it is pending
+// and permits an immediate claim and finish. After denial, the query is empty.
+// Deleting the blocker preserves the move and its blocker ID, and the next
+// action gets a higher ID.
 func TestLinkedRecords(t *testing.T) {
 	history := openHistory(t)
 	moved := Action{Type: MoveType, Status: Pending, Source: "/source", Destination: "/destination", Reason: "relocate", ReviewRule: "/source"}
@@ -382,6 +384,8 @@ func TestHistoryUpgrade(t *testing.T) {
 	}
 }
 
+// openHistory returns an empty history in a temporary directory and schedules
+// it to close at test cleanup.
 func openHistory(t *testing.T) *History {
 	t.Helper()
 
@@ -399,8 +403,9 @@ func openHistory(t *testing.T) *History {
 	return history
 }
 
-// earlierHistory creates the former schema with a retained action and a deleted
-// newer ID, exercising preservation of both record data and the ID sequence.
+// earlierHistory creates a database with the previous schema, one retained
+// action, and a deleted action with a higher ID. It returns the database path
+// and the retained action.
 func earlierHistory(t *testing.T) (string, Action) {
 	t.Helper()
 
@@ -436,6 +441,8 @@ func earlierHistory(t *testing.T) (string, Action) {
 	return path, original
 }
 
+// openEarlierHistory opens and closes the database at the supplied path and
+// sends the resulting error, or nil, on the caller’s channel.
 func openEarlierHistory(t *testing.T, path string, failures chan<- error) {
 	t.Helper()
 

@@ -11,14 +11,13 @@ import { appstrings, formatText } from '../shared/text';
 import { TrashDirectory } from './TrashDirectory';
 import { ReviewPaths } from './ReviewPaths';
 
-/** Milliseconds without a further edit before the pending changes are saved. */
+/** Sets the delay in milliseconds between the last accepted edit and the automatic save. */
 const saveDelay = 250;
 
 /**
- * Shows the settings for editing and saves each accepted edit after a short pause in
- * typing. Edits still pending when the component unmounts are saved then. It reports a
- * failure of the service through `onFailure`, also for a save that fails after the
- * component unmounted.
+ * Renders the current settings and queues accepted edits for saving. A revision change reloads
+ * the settings. Leaving the editor finishes pending checks and saves, with any failures
+ * reported to the caller.
  */
 export function Configuration({
   revision,
@@ -26,10 +25,10 @@ export function Configuration({
   perform,
   onFailure,
 }: {
-  /** Counter of finished operations. The settings reload when it changes. */
+  /** Triggers a settings reload when the operation revision changes. */
   revision: number;
   busy: boolean;
-  /** Submits the reset request, and resolves once its first response has been presented. */
+  /** Submits a configuration request and resolves after its response is presented. */
   perform: (request: Partial<Request>) => Promise<void>;
   /** Shows the text of a service failure to the user. */
   onFailure: (failure: string) => void;
@@ -46,14 +45,18 @@ export function Configuration({
   const latestSavedReview = useRef<string[]>([]);
 
   /**
-   * Saves the pending changes after any save that is already running. Returns a
-   * promise that settles when the saves finish; a failed save is reported.
+   * Clears the save timer and queues pending edits after any current save. Returns the promise
+   * for all saves queued so far and reports save errors to the caller.
    */
   function savePendingChanges() {
     window.clearTimeout(saveTimer.current);
     const changes = pendingChanges.current;
     pendingChanges.current = {};
     if (Object.keys(changes).length === 0) return saveInProgress.current;
+    /**
+     * Sends the pending edits and updates the displayed configuration source and validation
+     * messages. Reports any save error.
+     */
     saveInProgress.current = saveInProgress.current.then(async function saveChanges() {
       try {
         const savedSettings = await updateSettings(changes);
@@ -61,6 +64,10 @@ export function Configuration({
           latestSavedReview.current = changes.requireReview;
           setSavedReview(changes.requireReview);
         }
+        /**
+         * Returns settings with the saved source and validation fields, preserving edits in the
+         * other fields.
+         */
         setSettings(function updateSource(previousSettings) {
           return previousSettings
             ? {
@@ -81,36 +88,48 @@ export function Configuration({
     return saveInProgress.current;
   }
 
-  /** Adds the changes to the pending changes and restarts the save delay. */
+  /** Merges the edits into the pending settings and restarts the save timer. */
   function scheduleSave(changes: Partial<Settings>) {
     pendingChanges.current = { ...pendingChanges.current, ...changes };
     window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(savePendingChanges, saveDelay);
   }
 
+  /** Removes the unsaved retention period from the pending edits. */
   function cancelRetentionSave() {
     delete pendingChanges.current.retainPeriod;
   }
+  /** Removes the unsaved CLI list limit from the pending edits. */
   function cancelListLimitSave() {
     delete pendingChanges.current.listLimit;
   }
+  /** Removes the unsaved trash directory from the pending edits. */
   function cancelDirectorySave() {
     delete pendingChanges.current.trashPath;
   }
+  /** Removes the unsaved review rules from the pending edits. */
   function cancelReviewSave() {
     delete pendingChanges.current.requireReview;
   }
 
-  /** Waits for every save that has started and returns the review list as last saved. */
+  /** Waits for the currently queued saves and returns the last saved review rules. */
   async function awaitSavedReview() {
     await saveInProgress.current;
     return latestSavedReview.current;
   }
 
   useEffect(
+    /**
+     * Reloads the editor for this revision and returns the cleanup that finishes outstanding
+     * edits.
+     */
     function loadConfiguration() {
       let mounted = true;
       setLoading(true);
+      /**
+       * Waits for pending checks and saves, then reads the settings. Updates the editor or
+       * reports a read failure while it is still mounted.
+       */
       async function loadSettings() {
         await directoryValidation.current;
         await ruleValidation.current;
@@ -131,6 +150,10 @@ export function Configuration({
         }
       }
       void loadSettings();
+      /**
+       * Stops the current load from updating the editor and schedules a save after validation
+       * finishes.
+       */
       return function finishEditing() {
         mounted = false;
         void Promise.all([directoryValidation.current, ruleValidation.current]).then(
@@ -141,7 +164,10 @@ export function Configuration({
     [revision],
   );
 
-  /** Requests a reset to the default configuration once the checks and saving finish. */
+  /**
+   * Waits for validation and saving, then submits a request to restore the default
+   * configuration.
+   */
   async function resetConfiguration() {
     setResetting(true);
     try {
@@ -285,10 +311,7 @@ export function Configuration({
   );
 }
 
-/**
- * Shows the error for a value in the configuration file that could not be applied,
- * which the built-in value replaces.
- */
+/** Shows the value from the configuration file that SafeRM replaced with a default. */
 function InvalidValueMessage({ invalidValue }: { invalidValue: string }) {
   return (
     <Text size="sm" c="red" role="alert">
@@ -298,8 +321,8 @@ function InvalidValueMessage({ invalidValue }: { invalidValue: string }) {
 }
 
 /**
- * Edits one setting that holds a whole number of 0 or more. Reports each whole number
- * as it is typed, and marks other text as invalid once focus leaves the field.
+ * Renders a setting for a nonnegative whole number. Reports each valid edit immediately and
+ * marks invalid text when the edited field loses focus.
  */
 function WholeNumberField({
   fieldID,

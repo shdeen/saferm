@@ -180,13 +180,12 @@ func TestHelpPageContent(t *testing.T) {
 }
 
 // TestHelpOptionForms verifies invariant #5: Option forms.
-// Test class: Core.
+// Test class: Core: Incidental.
 // Test kind: Permanent.
 // What is under test:
-// The list page shows its two filters and its limit in the usage line and names
-// the value of each. The line of each filter lists the values that it accepts, read
-// from the status catalog for the statuses. No page shows a value under the
-// library's generic name.
+// List help includes the usage with both filters and the count limit, both action
+// types, and every status name. Help for delete, move, list, restore, cleanup, and
+// config omits generic value placeholders.
 func TestHelpOptionForms(t *testing.T) {
 	listPage := renderTestHelp(t, []string{"saferm", "help", "list"})
 	shownTexts := []string{
@@ -219,6 +218,8 @@ func TestHelpOptionForms(t *testing.T) {
 	}
 }
 
+// renderTestHelp runs the supplied help arguments and returns the combined output and
+// diagnostic text. It marks the test failed if the command returns an error.
 // Test class: Core: Helper.
 func renderTestHelp(t *testing.T, arguments []string) string {
 	t.Helper()

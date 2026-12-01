@@ -13,31 +13,27 @@ import (
 	"github.com/bmatcuk/doublestar/v4"
 )
 
-// requestMatcher tests the items of one request against the review rules.
+// requestMatcher tracks which rule first protects an item affected by a
+// request.
+//   - rules: the prepared patterns in configuration order.
+//   - volume: the source’s Windows drive or share, or empty on other systems.
+//   - ignoresCase: the recorded case sensitivity of each directory checked.
+//   - source: the request’s source path.
+//   - protectingRule: the index of the earliest matching rule, or the number of rules if none matched.
+//   - unreadableDirectories: the paths that could not be inspected during the source walk.
 type requestMatcher struct {
-	// rules are the prepared patterns, in list order.
-	rules []rule
-	// volume is the Windows drive or share that holds every tested item, or
-	// empty.
-	volume string
-	// ignoresCase records, for each directory checked so far, whether the
-	// directory treats two letter cases of one name as the same item.
-	ignoresCase map[string]bool
-	// source is the path of the request's source.
-	source string
-	// protectingRule is the index of the first rule found to protect an item of
-	// the request, or the number of rules when none has been found.
-	protectingRule int
-	// unreadableDirectories lists the directories inside the source that could
-	// not be read.
+	rules                 []rule
+	volume                string
+	ignoresCase           map[string]bool
+	source                string
+	protectingRule        int
 	unreadableDirectories []string
 }
 
-// visitItem tests one item inside the source directory against the rules that
-// could still change the result: the ones listed before the first rule found
-// to protect an item. It does not enter a directory that none of those rules
-// could apply inside, and it records a directory that cannot be read. The walk
-// ends once the first rule of the list protects an item.
+// visitItem records an inspection failure or updates the matcher’s earliest
+// rule for an item below the source. It requests that the walk skip directories
+// with no possible earlier match and stop once the first configured rule
+// matches.
 func (matcher *requestMatcher) visitItem(itemPath string, directoryEntry fs.DirEntry, err error) error {
 	if err != nil {
 		matcher.unreadableDirectories = append(matcher.unreadableDirectories, itemPath)
@@ -61,8 +57,8 @@ func (matcher *requestMatcher) visitItem(itemPath string, directoryEntry fs.DirE
 	return nil
 }
 
-// readsDirectory reports whether a rule listed before the first protecting
-// rule could protect an item inside the directory with the names.
+// readsDirectory reports whether an earlier rule could match a descendant of
+// the supplied directory.
 func (matcher *requestMatcher) readsDirectory(directoryNames []string) bool {
 	for index := range matcher.protectingRule {
 		if matcher.appliesInside(&matcher.rules[index], directoryNames) {
@@ -73,9 +69,9 @@ func (matcher *requestMatcher) readsDirectory(directoryNames []string) bool {
 	return false
 }
 
-// appliesInside reports whether the rule could protect an item inside the
-// directory with the names. A name pattern always could. A path pattern could
-// only when its fixed part is that directory, is inside it, or is above it.
+// appliesInside reports whether the rule could match a descendant of the
+// supplied directory. A path pattern must share the volume and the common
+// leading directory names with its literal prefix.
 func (matcher *requestMatcher) appliesInside(testedRule *rule, directoryNames []string) bool {
 	for index := range testedRule.locations {
 		ruleLocation := &testedRule.locations[index]
@@ -108,11 +104,10 @@ func (matcher *requestMatcher) findRule(pathNames []string, ruleLimit int) int {
 	return ruleLimit
 }
 
-// matchesRule reports whether the rule matches the item with the names. A
-// malformed rule matches every item. A rule that ends in a slash matches only
-// a directory or a symbolic link that points to one. It also matches a link
-// whose target cannot be inspected, because that target may be a directory. A
-// target that does not exist is no directory.
+// matchesRule reports whether the rule matches the supplied path components. A
+// malformed rule always matches. A matching directory-only rule also requires a
+// directory or an inspection failure other than a missing path or a
+// non-directory parent.
 func (matcher *requestMatcher) matchesRule(testedRule *rule, pathNames []string) bool {
 	if testedRule.malformed {
 		return true
@@ -142,11 +137,9 @@ func (matcher *requestMatcher) matchesRule(testedRule *rule, pathNames []string)
 	return itemInfo.IsDir()
 }
 
-// matchesLocation reports whether the item with the names lies at or under the
-// location's directory and the path below that directory matches the rest of
-// the pattern. The directory's names are compared one at a time. The directory
-// itself matches only a remaining pattern that can stand for no name at all,
-// as ** can.
+// matchesLocation reports whether the path lies in the pattern’s directory and
+// its relative path matches the remaining pattern. It compares each directory
+// name using the case sensitivity of its parent.
 func (matcher *requestMatcher) matchesLocation(ruleLocation *location, pathNames []string) bool {
 	if !strings.EqualFold(ruleLocation.volume, matcher.volume) || len(pathNames) < len(ruleLocation.directory) {
 		return false
@@ -178,10 +171,9 @@ func (matcher *requestMatcher) matchesLocation(ruleLocation *location, pathNames
 	return matcher.matchText(ruleLocation.remainingPattern, remainingPath, nil, "")
 }
 
-// matchText reports whether the pattern text matches the whole of the path
-// text. When the directory with the parent names ignores letter case for the
-// item name, both texts are compared in small letters. An empty item name
-// means that letter case matters.
+// matchText reports whether the complete path text matches the pattern, using
+// the item’s parent directory to determine case sensitivity. It also reports a
+// match when the pattern cannot be evaluated.
 func (matcher *requestMatcher) matchText(patternText, pathText string, parentNames []string, itemName string) bool {
 	if itemName != "" && matcher.ignoresLetterCase(parentNames, itemName) {
 		patternText, pathText = strings.ToLower(patternText), strings.ToLower(pathText)
@@ -195,8 +187,8 @@ func (matcher *requestMatcher) matchText(patternText, pathText string, parentNam
 	return isMatch || err != nil
 }
 
-// isSameName reports whether an item's name and a plain name from a pattern
-// are the same name in the directory with the parent names.
+// isSameName reports whether the item name and the literal pattern name match
+// under the case sensitivity of their parent directory.
 func (matcher *requestMatcher) isSameName(parentNames []string, itemName, patternName string) bool {
 	if itemName == patternName {
 		return true
@@ -206,15 +198,9 @@ func (matcher *requestMatcher) isSameName(parentNames []string, itemName, patter
 	return strings.ToLower(itemName) == strings.ToLower(patternName) && matcher.ignoresLetterCase(parentNames, itemName) //nolint:gocritic,staticcheck // The directive above gives the reason.
 }
 
-// ignoresLetterCase reports whether the directory with the parent names treats
-// the item name and the same name in another letter case as one item. It asks
-// the filesystem about each directory until one name settles the answer.
-//
-// The spelling from respellName settles it either way. The name in capitals,
-// the name in small letters, and the spelling from refoldName can only show
-// that the directory ignores letter case, since a letter such as the dotless ı
-// has a capital that belongs to another letter. Letter case matters when the
-// name has no letters or names no existing item.
+// ignoresLetterCase reports whether alternate spellings of the item identify
+// the same file in its parent directory. It remembers conclusive results in the
+// matcher’s directory map and returns false when the check is inconclusive.
 func (matcher *requestMatcher) ignoresLetterCase(parentNames []string, itemName string) bool {
 	directory := matcher.itemPath(parentNames)
 	if ignoresCase, isKnown := matcher.ignoresCase[directory]; isKnown {
@@ -246,11 +232,8 @@ func (matcher *requestMatcher) ignoresLetterCase(parentNames []string, itemName 
 	return false
 }
 
-// respellName returns the name with each letter in its other letter case,
-// when changing the case back gives the same letter. Every other character
-// stays as it is. That includes a letter such as the dotless ı, whose capital
-// is the capital of another letter: a directory that ignores letter case can
-// still tell those two letters apart.
+// respellName swaps the case of each letter whose case conversion can be
+// reversed. It returns the resulting name with all other characters unchanged.
 func respellName(itemName string) string {
 	letters := []rune(itemName)
 	for index, letter := range letters {
@@ -268,9 +251,7 @@ func respellName(itemName string) string {
 }
 
 // refoldName returns the name with each character replaced by the next
-// character that Unicode counts as the same letter in another case, such as
-// the capital ẞ for the small ß. A character with no such partner stays as it
-// is.
+// character in its Unicode case-folding cycle.
 func refoldName(itemName string) string {
 	letters := []rune(itemName)
 	for index, letter := range letters {

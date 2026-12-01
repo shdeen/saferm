@@ -3,7 +3,7 @@ import { Button, Checkbox, Group, Modal, Stack, Text } from '@mantine/core';
 import { appstrings } from '../../shared/text';
 import type { OperationDialogProps } from './OperationDialogProps';
 
-/** Hands over a history cleanup request with the chosen orphan option. */
+/** Displays the history cleanup options and submits the chosen orphan setting. */
 export function CleanupHistoryDialog({ busy, hidden, onSubmit, onClose }: OperationDialogProps) {
   const [orphans, setOrphans] = useState(false);
   return (

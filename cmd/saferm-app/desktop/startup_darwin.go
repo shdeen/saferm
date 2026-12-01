@@ -17,9 +17,9 @@ import (
 	"github.com/shdeen/saferm/internal/errs"
 )
 
-// registerNotifier registers SafeRM Notify as a login item through
-// saferm_register_notifier. On failure, it returns ErrNotifierSetup with the
-// system's description of the failure.
+// registerNotifier registers the bundled SafeRM Notify login item by its identifier. On
+// failure, it returns ErrNotifierSetup with the supplied notifier path and the system
+// diagnostic.
 func registerNotifier(notifierPath string) error {
 	identifier := C.CString(NotifierID)
 	defer C.free(unsafe.Pointer(identifier)) //nolint:nlreturn // cgo generates a wrapper with no editable return spacing.

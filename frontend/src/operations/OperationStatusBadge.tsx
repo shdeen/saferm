@@ -3,8 +3,8 @@ import { appstrings } from '../shared/text';
 import type { Action } from '../bridge/operations';
 
 /**
- * Shows the status of an action as a chip, or the in-progress label while an operation
- * holds the action. The chip's colors follow the status.
+ * Displays the action’s status. An action marked in progress receives the label for an ongoing
+ * or interrupted operation.
  */
 export function OperationStatusBadge({
   action,

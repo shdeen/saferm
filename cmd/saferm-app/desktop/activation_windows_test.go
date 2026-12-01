@@ -21,6 +21,11 @@ import (
 // TestWindowsActivation verifies invariant #1: Windows activation.
 // Test class: Expanded.
 // Test layer: Coverage.
+// Test kind: Permanent.
+// What is under test:
+// Forwarding with no message-only window returns false and nil. With a matching
+// window, it returns true and nil and delivers an activation document containing the
+// launching process’s exact arguments.
 func TestWindowsActivation(t *testing.T) {
 	runtime.LockOSThread()
 
@@ -70,11 +75,14 @@ func TestWindowsActivation(t *testing.T) {
 	}
 }
 
+// activationReceiver captures activation messages sent to the test window.
+//   - deliveries: channel for decoded activation documents
 type activationReceiver struct {
 	deliveries chan string
 }
 
-// handleMessage copies the OS-owned message while WM_COPYDATA guarantees its lifetime.
+// handleMessage copies a single-instance WM_COPYDATA document to the receiver’s channel
+// and returns zero. It passes other window messages to the default window procedure.
 func (receiver *activationReceiver) handleMessage(windowHandle w32.HWND, windowMessage uint32, parameter w32.WPARAM, dataPointer w32.LPARAM) w32.LRESULT {
 	if windowMessage != w32.WM_COPYDATA {
 		return w32.DefWindowProc(windowHandle, windowMessage, parameter, dataPointer)

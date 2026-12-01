@@ -1,6 +1,5 @@
-// Package desktop connects the GUI and SafeRM Notify to the operating system:
-// handing a launch to a running instance, registering SafeRM Notify to start at
-// login, opening the GUI for an action, and logging errors.
+// Package desktop handles operating system integration for the SafeRM GUI and notifier,
+// including launch requests, login registration, and error logging.
 package desktop
 
 import (
@@ -23,11 +22,10 @@ const NotifierID = "com.shdeen.saferm.notify"
 // setupFile names the marker file that records SafeRM Notify's registration.
 const setupFile = "notifications.setup"
 
-// Setup registers the SafeRM Notify executable that is packaged with the GUI
-// executable to start at login, then writes a marker file in the SafeRM
-// directory. Setup does nothing when the marker exists, so a user who later
-// disables SafeRM Notify stays unregistered. It also does nothing when SafeRM
-// Notify is not packaged.
+// Setup configures the notifier packaged with the GUI unless it is missing or the
+// registration marker already exists.
+//   - Registers the notifier to start at login.
+//   - Writes its executable path to a marker under the supplied home directory.
 func Setup(home, guiExecutable string) error {
 	marker := filepath.Join(home, config.Directory, setupFile)
 	if _, err := os.Stat(marker); err == nil {
@@ -58,8 +56,8 @@ func Setup(home, guiExecutable string) error {
 	return nil
 }
 
-// notifierExecutablePath returns the location where this operating system's
-// package places the SafeRM Notify executable, given the GUI executable's path.
+// notifierExecutablePath returns the packaged notifier path for the supplied GUI
+// executable on the current operating system.
 func notifierExecutablePath(guiExecutable string) string {
 	if runtime.GOOS == "darwin" {
 		return filepath.Join(filepath.Dir(guiExecutable), "..", "Library", "LoginItems", "SafeRM Notify.app", "Contents", "MacOS", "saferm-notify")
@@ -80,9 +78,9 @@ func waitProcess(command *exec.Cmd) {
 	}
 }
 
-// LogError appends the error, with a timestamp and the process ID, to
-// notifications.log in the SafeRM directory. A nil error writes nothing. When
-// the log cannot be written, the error goes to the standard logger instead.
+// LogError appends the error to notifications.log in the SafeRM directory with a UTC
+// timestamp and process ID. It returns immediately for a nil error. If the log cannot
+// be opened, it sends both the original and setup errors to the standard logger.
 func LogError(operationErr error) {
 	if operationErr == nil {
 		return

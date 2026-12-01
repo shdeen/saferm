@@ -1,8 +1,4 @@
-/**
- * Draws the symbol of the Operations list: entries along a line of time, the newest at the
- * top. It is drawn on the 24-unit grid of the icon set with that set's stroke, so that it
- * sits level with the other sidebar symbols.
- */
+/** Renders the operation history icon at the requested size. */
 export function OperationListSymbol({ size }: { size: number }) {
   return (
     <svg

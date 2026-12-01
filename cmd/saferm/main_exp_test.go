@@ -118,13 +118,11 @@ func TestCLIOptionFailures(t *testing.T) {
 // Test layer: Hardening/adversarial.
 // Test kind: Permanent.
 // What is under test:
-// An empty name, a name with spaces, a known command in capitals, and a path
-// each return the unknown-command error with that name between quotation
-// marks on the error stream. An unknown name followed by a JSON flag returns
-// the invalid-input error. A known command with a surplus argument, and the
-// version command with one, return the invalid-input error. An unknown name
-// after the version switch returns the unknown-command error. None of them
-// writes a result or creates a history database.
+// Empty, spaced, capitalized, and path-like command names return ErrCommandUnknown
+// and quote the offending name, including an unknown name after --version. An unknown
+// command with --json, or a list or version command with surplus arguments, returns
+// ErrInputInvalid. Each case writes the cause to diagnostics, produces no result, and
+// leaves history absent.
 func TestMisnamedCommands(t *testing.T) {
 	home := cliHome(t)
 

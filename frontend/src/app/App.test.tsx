@@ -44,6 +44,7 @@ vi.mock('../bridge/desktop', function mockDesktop() {
   };
 });
 
+/** Represents the pending delete shown on the default history page. */
 const pendingAction = {
   id: 1,
   type: 'delete',
@@ -55,12 +56,21 @@ const pendingAction = {
   updatedAt: '2026-11-03T12:00:00Z',
   inProgress: false,
 };
+/** Provides the completed delete used in successful operation responses. */
 const completedAction = { ...pendingAction, status: 1 };
+/** Represents a desktop launch with no action to display. */
 const noActivation = { id: 0, decision: '', failure: '', result: {} };
 
+/**
+ * Describes an action accepted by the history stub, including optional details used by
+ * individual cases.
+ */
 type ListedAction = typeof pendingAction & Record<string, unknown>;
 
-/** Makes the history list answer with the actions, as one page of that many. */
+/**
+ * Configures the history stub to return the supplied actions on page one with the given total,
+ * which defaults to their count.
+ */
 function listActions(actions: ListedAction[], total = actions.length) {
   vi.mocked(getOperationPage).mockResolvedValue({
     actions,
@@ -73,14 +83,17 @@ function listActions(actions: ListedAction[], total = actions.length) {
   });
 }
 
+/** Returns a completed operation response containing the supplied result. */
 function makeCompleted(result = {}) {
   return { result, error: '', outcome: Outcome.Completed };
 }
 
+/** Returns a failed operation response containing the diagnostic and any partial result. */
 function makeFailed(error: string, result = {}) {
   return { result, error, outcome: Outcome.Failed };
 }
 
+/** Returns a confirmation response containing the supplied question and optional actions. */
 function makeQuestion(confirmation: Record<string, unknown>, actions?: ListedAction[]) {
   return {
     result: { actions, confirmation: { defaultYes: false, ...confirmation } },
@@ -89,6 +102,7 @@ function makeQuestion(confirmation: Record<string, unknown>, actions?: ListedAct
   } as Awaited<ReturnType<typeof runOperation>>;
 }
 
+/** Mounts the desktop app with its theme and returns the render result. */
 function renderApp() {
   return render(
     <MantineProvider env="test" theme={theme}>
@@ -97,7 +111,7 @@ function renderApp() {
   );
 }
 
-/** Returns the history row that shows the ID in its first cell, the ID column. */
+/** Finds the history row whose first cell contains the requested action ID. */
 async function findRow(actionID: number) {
   const idCell = (await screen.findAllByRole('cell', { name: String(actionID) })).find(
     function isFirstCell(cell) {
@@ -111,7 +125,7 @@ async function findRow(actionID: number) {
 /** The name of the sidebar command that starts each type of operation. */
 const commandNames = { delete: appstrings.newDelete, move: appstrings.newMove };
 
-/** Starts a new operation of the type from the sidebar: opens the control for a new operation and chooses the type's command, which opens the type's form. */
+/** Opens the New operation control and selects the requested delete or move command. */
 async function startOperation(
   user: ReturnType<typeof userEvent.setup>,
   operationType: keyof typeof commandNames,
@@ -120,7 +134,7 @@ async function startOperation(
   await user.click(await screen.findByRole('button', { name: commandNames[operationType] }));
 }
 
-/** Hands the activation to the running app, as a launch of the application does. */
+/** Supplies the next desktop activation and invokes the app’s registered review handler. */
 async function activate(activation: Record<string, unknown>) {
   vi.mocked(takeReview).mockResolvedValueOnce({ ...noActivation, ...activation });
   const launch = vi.mocked(onReview).mock.calls.at(-1)![0];
@@ -129,7 +143,7 @@ async function activate(activation: Record<string, unknown>) {
   });
 }
 
-/** Reports the failure to the running app, as a menu command that failed does. */
+/** Delivers the failure text to the app’s registered desktop failure handler. */
 async function reportFailure(failure: string) {
   const receiveFailure = vi.mocked(onFailure).mock.calls.at(-1)![0];
   await act(async function receiveReport() {
@@ -137,6 +151,7 @@ async function reportFailure(failure: string) {
   });
 }
 
+/** Resets operation mocks and supplies the initial history page, status codes, and desktop responses. */
 beforeEach(function prepareBridge() {
   vi.mocked(runOperation).mockReset();
   vi.mocked(locateOperation).mockReset();

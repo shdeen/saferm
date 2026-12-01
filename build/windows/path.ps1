@@ -1,4 +1,11 @@
-# Permanent native installer helper: add or remove only SafeRM's user PATH directory.
+<#
+.SYNOPSIS
+Updates the SafeRM installation directory in the current user's PATH in the registry.
+.PARAMETER Action
+Add places the directory at the end of PATH once. Remove drops all matching directories.
+.PARAMETER InstallDirectory
+The directory to match, ignoring case and trailing backslashes.
+#>
 param(
     [Parameter(Mandatory = $true)][ValidateSet('Add', 'Remove')][string]$Action,
     [Parameter(Mandatory = $true)][string]$InstallDirectory

@@ -2,8 +2,8 @@ import { Fragment } from 'react';
 import { listPathForms, type PathForm } from '../shared/paths';
 
 /**
- * Returns the text with a line-break opportunity after each path separator, so that a
- * long path wraps between its names before it wraps inside one.
+ * Returns the path text with a line-break opportunity after each slash-delimited or
+ * backslash-delimited segment.
  */
 function insertBreaks(pathText: string) {
   const pathPieces = pathText.match(/[^\\/]*[\\/]?/g) ?? [];
@@ -17,7 +17,7 @@ function insertBreaks(pathText: string) {
   });
 }
 
-/** Prints one form of a path: its directories in a quieter color, then its name in a heavier weight. */
+/** Renders the directory and final name of the supplied path form with separate text styles. */
 export function PathText({ pathForm }: { pathForm: PathForm }) {
   return (
     <>
@@ -27,7 +27,7 @@ export function PathText({ pathForm }: { pathForm: PathForm }) {
   );
 }
 
-/** Prints a whole path as one unit that wraps between its names. */
+/** Displays the full path with line-break opportunities between its names. */
 export function WholePath({ path }: { path: string }) {
   return (
     <span className="path-token">

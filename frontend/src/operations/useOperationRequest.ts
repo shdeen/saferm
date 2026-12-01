@@ -2,19 +2,20 @@ import { useRef, useState } from 'react';
 import { Outcome, runOperation, type OperationResponse, type Request } from '../bridge/operations';
 
 /**
- * Runs operation requests one at a time.
- *
- * `run` resolves to the response of the request. A request that could not reach the
- * service resolves to a failed response that holds the error. A request made while
- * another is running is not sent, and resolves to undefined. `busy` tells whether a
- * request is running, and `revision` counts the requests that finished with any outcome
- * except a question.
+ * Returns the operation submission function, its busy state, and the revision used to refresh
+ * history. The revision advances when the service returns a response other than a
+ * confirmation.
  */
 export function useOperationRequest() {
   const [busy, setBusy] = useState(false);
   const operationRunning = useRef(false);
   const [revision, setRevision] = useState(0);
 
+  /**
+   * Submits the request unless another request is running, in which case it resolves to
+   * undefined. It marks the request busy until it settles and returns either the service
+   * response or a failed response containing the rejection.
+   */
   async function run(request: Partial<Request>): Promise<OperationResponse | undefined> {
     if (operationRunning.current) return undefined;
     operationRunning.current = true;

@@ -8,14 +8,14 @@ import (
 	"github.com/shdeen/saferm/internal/errs"
 )
 
-// ObservedItem describes the item at a path as it was at one moment, so that a
-// later observation of the path can tell whether the path still holds the same
-// unchanged item.
-//   - Path: the path that was observed
-//   - Identity: the identity that the volume gives the item, which no other item on the volume has at the same time
-//   - Type: the item's type bits, which are zero for a regular file
-//   - ModifiedAt: the item's modification time, at the volume's precision
-//   - Size: the length in bytes of a regular file, and zero for any other item
+// ObservedItem records the identity and metadata of an item at the time of
+// inspection. JSON and TypeScript lowercase the first letter of the listed Go
+// field names, as in modifiedAt.
+//   - Path: the path that was inspected.
+//   - Identity: the filesystem identifier of the item on its volume.
+//   - Type: the file type bits, or zero for a regular file.
+//   - ModifiedAt: the modification time reported by the filesystem, expressed in UTC.
+//   - Size: the number of bytes in a regular file, or zero for another item type.
 type ObservedItem struct {
 	Path       string      `json:"path"`
 	Identity   string      `json:"identity"`
@@ -24,10 +24,9 @@ type ObservedItem struct {
 	Size       int64       `json:"size"`
 }
 
-// ObserveItem returns the description of the item at the path. It inspects the
-// directory entry itself, so it describes a symbolic link and not the item
-// that the link points to. It returns ErrFileInspect when the path holds
-// nothing or cannot be inspected.
+// ObserveItem inspects the item at the supplied path and returns its identity
+// and metadata. It inspects a final symbolic link without following it and
+// returns ErrFileInspect if inspection fails.
 func ObserveItem(path string) (ObservedItem, error) {
 	identity, entryInfo, err := inspectEntry(path)
 	if err != nil {
@@ -42,8 +41,8 @@ func ObserveItem(path string) (ObservedItem, error) {
 	return item, nil
 }
 
-// Matches reports whether the later observation describes the same unchanged
-// item at the same path: every value of the two observations is equal.
+// Matches reports whether both observations have the same path, identity, type,
+// size, and modification time.
 func (item *ObservedItem) Matches(later *ObservedItem) bool {
 	return item.Path == later.Path && item.Identity == later.Identity && item.Type == later.Type && item.Size == later.Size && item.ModifiedAt.Equal(later.ModifiedAt)
 }

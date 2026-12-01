@@ -8,17 +8,8 @@ import { operationIcons } from '../OperationTypeIcon';
 import type { OperationDialogProps } from './OperationDialogProps';
 
 /**
- * Collects one delete request or one move request, according to the operation type that
- * it is given. It starts blank. It hands over the source, the reason, and for a move
- * the destination, once all of them are filled in.
- *
- * The form has no visible heading: the dialog and each field are named for assistive
- * technology, and each field's placeholder shows that name until the field is filled. In
- * a move form the source is above the destination, and a mark at the start of the
- * destination field points from the one to the other. The submit control carries the
- * symbol of the operation, and the control in the corner closes the form unsubmitted.
- * A form that is canceled returns keyboard focus to the control that had it when the form
- * opened.
+ * Renders a delete or move form and submits the source, reason, and any move destination.
+ * Canceling returns focus to the control that opened the form.
  */
 export function NewOperationDialog({
   operationType,
@@ -37,6 +28,7 @@ export function NewOperationDialog({
   const SubmitIcon = operationIcons[operationType];
   const submitName = isMove ? appstrings.moveSubmit : appstrings.deleteSubmit;
 
+  /** Prevents browser form submission and passes the delete or move request to the caller. */
   function submit(event: FormEvent) {
     event.preventDefault();
     onSubmit(
@@ -46,7 +38,7 @@ export function NewOperationDialog({
     );
   }
 
-  /** Closes the form unsubmitted and returns keyboard focus to the control that opened it. */
+  /** Closes an idle form without submitting and returns focus to the control that opened it. */
   function cancel() {
     if (busy) return;
     onClose();
@@ -131,10 +123,8 @@ export function NewOperationDialog({
 }
 
 /**
- * Edits one path. The path can be typed, or chosen with a file picker or a folder
- * picker. A picker that is canceled leaves the path as it was. The error of a picker that
- * failed is shown under the field as its description, until the path changes or a
- * picker opens again.
+ * Renders a path input with file and folder pickers. Typing or opening another picker clears a
+ * previous picker error.
  */
 function PathField({
   label,
@@ -157,6 +147,10 @@ function PathField({
   const [choosing, setChoosing] = useState(false);
   const [pickerError, setPickerError] = useState('');
 
+  /**
+   * Opens the file or directory picker and reports a nonempty selection to the caller. A
+   * picker failure appears beside the field.
+   */
   async function choose(directory: boolean) {
     setChoosing(true);
     setPickerError('');
