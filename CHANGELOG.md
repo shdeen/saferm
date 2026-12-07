@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.1] 2026-12-06
+
 ### Changed
 
 - Ask at the desktop app's first launch on Windows whether to start SafeRM Notify now and whenever you sign in, in place of setting it to start without asking. **Yes** starts SafeRM Notify and sets it to start at sign-in. **No** leaves it off, and the app doesn't ask again. The app doesn't ask when SafeRM Notify is already set to start at sign-in.
@@ -98,7 +100,9 @@ First public release. SafeRM gives AI coding agents a safer alternative to `rm` 
 - Install scripts for macOS and Linux (`install.sh`) and Windows (`install.ps1`), which verify each package's checksum before they install it.
 - Native packages: a DMG for macOS 13 or later on Intel and Apple Silicon, DEB and RPM packages for Linux on AMD64 and ARM64, and a per-user installer for Windows on AMD64 and ARM64.
 
-[0.2.0]: https://github.com/shdeen/saferm/releases/tag/v0.2.0
+[unreleased]: https://github.com/shdeen/saferm/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/shdeen/saferm/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/shdeen/saferm/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/shdeen/saferm/releases/tag/v0.1.0
 
 Revised 2026-12-06
