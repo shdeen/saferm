@@ -32,7 +32,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/github/actions/workflow/status/shdeen/saferm/desktop.yml" alt="Build status">
+  <img src="https://img.shields.io/github/actions/workflow/status/shdeen/saferm/test-and-package.yml" alt="Build status">
   <img src="https://img.shields.io/github/license/shdeen/saferm" alt="License">
 </p>
 
@@ -71,7 +71,9 @@ Run this in PowerShell 5.1 or later:
 irm https://saferm.app/install.ps1 | iex
 ```
 
-The installer adds SafeRM to your `PATH`, including in the current PowerShell session, and installs WebView2 if it is missing.
+The installer adds SafeRM to your `PATH`, including in the current PowerShell session.
+
+The desktop app needs Microsoft Edge WebView2. If it is missing when you open SafeRM, choose **OK** to download Microsoft's Evergreen Bootstrapper, run the downloaded installer, then open SafeRM again. The CLI works without WebView2.
 
 ### Linux
 
@@ -83,7 +85,7 @@ The script verifies the download with `sha256sum` or `shasum`. It installs a `.d
 
 ### After installation
 
-Open SafeRM once from your applications menu. Its first launch sets the notifier to start when you log in. On macOS, approve the login item and notifications in System Settings if asked.
+Open SafeRM once from your applications menu. On macOS and Linux, its first launch sets the notifier to start when you log in. On macOS, approve the login item and notifications in System Settings if asked. On Windows, the first launch asks whether to start the notifier now and whenever you sign in.
 
 <details>
 <summary><b>Where the files go, and installing the CLI alone</b></summary>
@@ -221,4 +223,4 @@ A command exits with status 0 only when it did what you asked. A request that is
 | | [Notifications](https://saferm.app/docs/notifications) | [CLI output and JSON](https://saferm.app/docs/cli-output) |
 | | [Troubleshooting](https://saferm.app/docs/troubleshooting) | |
 
-Revised 2026-11-30
+Revised 2026-12-06

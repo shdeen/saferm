@@ -4,7 +4,9 @@ SafeRM Notify (`saferm-notify`) is installed with the desktop app. It runs in th
 
 ## Start at login
 
-The first launch of the desktop app sets SafeRM Notify to start when you log in. On Windows and Linux, the app also starts it right away.
+On macOS and Linux, the first launch of the desktop app sets SafeRM Notify to start when you log in. On Linux, the app also starts it right away.
+
+On Windows, the first launch asks whether to start SafeRM Notify now and whenever you sign in. **Yes** creates the startup entry and starts SafeRM Notify. **No** leaves SafeRM Notify off, and the app doesn't ask again. If you close the app before you answer, the next launch asks again.
 
 | Platform | Login entry |
 | --- | --- |
@@ -69,4 +71,4 @@ If SafeRM Notify isn't running, requests are still saved, without a notification
 
 The desktop app and SafeRM Notify record their errors in `~/.saferm/notifications.log`. SafeRM never shortens or removes this file.
 
-Revised 2026-11-29
+Revised 2026-12-06

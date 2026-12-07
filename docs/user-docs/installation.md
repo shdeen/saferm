@@ -26,7 +26,9 @@ In PowerShell 5.1 or later:
 irm https://saferm.app/install.ps1 | iex
 ```
 
-SafeRM installs for the current user, by default in `AppData\Local\Programs\SafeRM` in your profile. The installer adds that folder to your user `PATH`, including in the current PowerShell session, and installs WebView2 if it is missing.
+SafeRM installs for the current user, by default in `AppData\Local\Programs\SafeRM` in your profile. The installer adds that folder to your user `PATH`, including in the current PowerShell session.
+
+The desktop app needs Microsoft Edge WebView2, which the installer doesn't install. If WebView2 is missing when you open SafeRM, choose **OK** to download Microsoft's Evergreen Bootstrapper, run the downloaded installer, then open SafeRM again. The CLI works without WebView2.
 
 ## Linux
 
@@ -45,7 +47,7 @@ The script doesn't add an APT repository or an RPM signing key. Other Linux dist
 
 ## After installation
 
-Open SafeRM once from the applications menu. On its first launch, SafeRM sets SafeRM Notify to start when you log in. On macOS, approve the login item and notifications in System Settings if asked. See [Notifications](notifications.md).
+Open SafeRM once from the applications menu. On macOS and Linux, its first launch sets SafeRM Notify to start when you log in. On macOS, approve the login item and notifications in System Settings if asked. On Windows, the first launch asks whether to start SafeRM Notify now and whenever you sign in. See [Notifications](notifications.md).
 
 ## Choose a version or install location
 
@@ -95,4 +97,4 @@ Close SafeRM and run the install command again. Your configuration, history, and
 
 Uninstalling leaves `~/.saferm` in place, with your configuration, history, and the default trash directory.
 
-Revised 2026-11-29
+Revised 2026-12-06

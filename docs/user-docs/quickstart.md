@@ -20,7 +20,7 @@ On Linux, or on macOS without Homebrew:
 curl -fsSL https://saferm.app/install.sh | sh
 ```
 
-Then open SafeRM once from your applications menu. Its first launch sets SafeRM Notify to start when you log in. On macOS, approve the login item and notifications in System Settings if asked.
+Then open SafeRM once from your applications menu. On macOS and Linux, its first launch sets SafeRM Notify to start when you log in. On macOS, approve the login item and notifications in System Settings if asked. On Windows, the first launch asks whether to start SafeRM Notify now and whenever you sign in.
 
 [Install SafeRM](installation.md) covers supported systems, package downloads, and installer options.
 
@@ -76,4 +76,4 @@ Without the desktop app, run `saferm config --setup` and add the rule to the `re
 - [Restore and clean up](recovery.md): restoring, permanent deletion, and history cleanup.
 - [Command line](cli.md): every command. `saferm help <command>` shows a command's options.
 
-Revised 2026-11-29
+Revised 2026-12-06

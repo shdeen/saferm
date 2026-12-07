@@ -42,7 +42,7 @@ Package output renders operational results and owns terminal confirmation input.
   - [func \(terminal Terminal\) Execute\(ctx context.Context, request \*saferm.Request\) error](<#Terminal.Execute>)
   - [func \(terminal Terminal\) Failure\(err error\) error](<#Terminal.Failure>)
   - [func \(terminal Terminal\) ListActions\(ctx context.Context, request \*saferm.Request, limit int\) error](<#Terminal.ListActions>)
-  - [func \(terminal Terminal\) Version\(version string\) error](<#Terminal.Version>)
+  - [func \(terminal Terminal\) Version\(program, version string\) error](<#Terminal.Version>)
   - [func \(terminal Terminal\) confirm\(ctx context.Context, confirmation saferm.Confirmation\) \(bool, error\)](<#Terminal.confirm>)
   - [func \(terminal Terminal\) report\(command string, result \*saferm.Result, resultErr error\) error](<#Terminal.report>)
 - [type answer](<#answer>)
@@ -396,10 +396,10 @@ ListActions writes the actions matching the request to the output stream.
 ### func \(Terminal\) Version
 
 ```go
-func (terminal Terminal) Version(version string) error
+func (terminal Terminal) Version(program, version string) error
 ```
 
-Version writes the version and a newline to the Output stream, or a JSON object that holds the version when JSON is set.
+Version writes the program's name, a space, the version, and a newline to the Output stream. When JSON is set, it writes a JSON object that holds the version alone.
 
 <a name="Terminal.confirm"></a>
 ### func \(Terminal\) confirm

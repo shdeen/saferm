@@ -257,7 +257,7 @@ showHelp writes the help page for the requested command path, or the root page i
 func showVersion(_ context.Context, command *cli.Command) error
 ```
 
-showVersion writes the build version or the marker for an unset version in the command’s output format. It returns ErrInputInvalid for surplus arguments.
+showVersion writes the build version, or the marker for an unset version, in the command’s output format. The text format puts the root command’s name before the version. It returns ErrInputInvalid for surplus arguments.
 
 <a name="stringFlag"></a>
 ## func stringFlag

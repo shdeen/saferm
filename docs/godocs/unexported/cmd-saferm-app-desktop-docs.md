@@ -14,10 +14,11 @@ Package desktop handles operating system integration for the SafeRM GUI and noti
 - [func ForwardActivation\(\_ string\) \(bool, error\)](<#ForwardActivation>)
 - [func LogError\(operationErr error\)](<#LogError>)
 - [func Open\(activation \*Activation\) error](<#Open>)
-- [func Setup\(home, guiExecutable string\) error](<#Setup>)
+- [func RequireWebView\(\) \(bool, error\)](<#RequireWebView>)
+- [func Setup\(home, guiExecutable string, owner uintptr\) error](<#Setup>)
 - [func acceptLaunch\(context.Context, \*cli.Command\) error](<#acceptLaunch>)
 - [func notifierExecutablePath\(guiExecutable string\) string](<#notifierExecutablePath>)
-- [func registerNotifier\(notifierPath string\) error](<#registerNotifier>)
+- [func registerNotifier\(notifierPath string, \_ uintptr\) \(string, error\)](<#registerNotifier>)
 - [func waitProcess\(command \*exec.Cmd\)](<#waitProcess>)
 - [type Activation](<#Activation>)
   - [func ParseActivation\(commandLine \[\]string\) Activation](<#ParseActivation>)
@@ -81,17 +82,26 @@ func Open(activation *Activation) error
 
 Open starts the desktop executable packaged with SafeRM Notify, passing the supplied activation as launch arguments. It returns ErrInputInvalid for a nonpositive action ID or an error if the launch fails.
 
+<a name="RequireWebView"></a>
+## func RequireWebView
+
+```go
+func RequireWebView() (bool, error)
+```
+
+RequireWebView returns true and nil on macOS and Linux, where the desktop window does not use the WebView2 Runtime.
+
 <a name="Setup"></a>
 ## func Setup
 
 ```go
-func Setup(home, guiExecutable string) error
+func Setup(home, guiExecutable string, owner uintptr) error
 ```
 
 Setup configures the notifier packaged with the GUI unless it is missing or the registration marker already exists.
 
-- Registers the notifier to start at login.
-- Writes its executable path to a marker under the supplied home directory.
+- Registers the notifier to start at login. On Windows, it first asks the user in a native message owned by the supplied window; other systems ignore the owner.
+- Writes the notifier's executable path, or the user's refusal, to a marker under the supplied home directory.
 
 <a name="acceptLaunch"></a>
 ## func acceptLaunch
@@ -115,10 +125,10 @@ notifierExecutablePath returns the packaged notifier path for the supplied GUI e
 ## func registerNotifier
 
 ```go
-func registerNotifier(notifierPath string) error
+func registerNotifier(notifierPath string, _ uintptr) (string, error)
 ```
 
-registerNotifier registers the bundled SafeRM Notify login item by its identifier. On failure, it returns ErrNotifierSetup with the supplied notifier path and the system diagnostic.
+registerNotifier registers the bundled SafeRM Notify login item by its identifier and returns the supplied notifier path for the setup marker. It ignores the owner window. On failure, it returns ErrNotifierSetup with the notifier path and the system diagnostic.
 
 <a name="waitProcess"></a>
 ## func waitProcess

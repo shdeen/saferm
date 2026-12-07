@@ -1,5 +1,22 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- Ask at the desktop app's first launch on Windows whether to start SafeRM Notify now and whenever you sign in, in place of setting it to start without asking. **Yes** starts SafeRM Notify and sets it to start at sign-in. **No** leaves it off, and the app doesn't ask again. The app doesn't ask when SafeRM Notify is already set to start at sign-in.
+- Offer Microsoft Edge WebView2 when the desktop app opens on Windows without it, in place of installing WebView2 during setup. **OK** downloads Microsoft's WebView2 installer through your browser.
+- Print the program's name before the version in the text output of `saferm version`, `--version`, and `-v`. The `--json` output still holds the version alone.
+- Sign the Windows uninstaller, and the plug-in libraries that setup loads while it runs.
+- Show SafeRM's publisher in the Windows **Installed apps** list.
+
+### Fixed
+
+- Stop the Windows uninstall when a SafeRM program is in use, with a message that names the program. The uninstall used to remove SafeRM from **Installed apps** and leave the program in place.
+- Remove the entries that SafeRM Notify creates for Windows notifications when you uninstall SafeRM.
+- Return from the Windows install script, `install.ps1`, as soon as setup exits. When setup restarted SafeRM Notify, the script waited until SafeRM Notify exited.
+- Finish the Windows install script without an error when Windows briefly prevents removing the downloaded setup file after setup exits.
+
 ## [0.2.0] - 2026-11-28
 
 ### Added
@@ -84,4 +101,4 @@ First public release. SafeRM gives AI coding agents a safer alternative to `rm` 
 [0.2.0]: https://github.com/shdeen/saferm/releases/tag/v0.2.0
 [0.1.0]: https://github.com/shdeen/saferm/releases/tag/v0.1.0
 
-Revised 2026-11-28
+Revised 2026-12-06

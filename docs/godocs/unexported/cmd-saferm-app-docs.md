@@ -18,8 +18,10 @@ Command saferm\-app opens the SafeRM desktop interface.
 - [func listActions\(ctx context.Context, actionType, status string\) \(\[\]store.Action, error\)](<#listActions>)
 - [func main\(\)](<#main>)
 - [func newApplicationMenu\(windowService \*WindowService\) \*application.Menu](<#newApplicationMenu>)
+- [func readOwner\(\) uintptr](<#readOwner>)
+- [func registerNotifierSetup\(app \*application.App, window \*application.WebviewWindow\)](<#registerNotifierSetup>)
 - [func runApplication\(\) error](<#runApplication>)
-- [func setupNotifier\(\_ \*application.ApplicationEvent\)](<#setupNotifier>)
+- [func setupNotifier\(\)](<#setupNotifier>)
 - [type ActionLocation](<#ActionLocation>)
 - [type ActionPage](<#ActionPage>)
 - [type FileDialogs](<#FileDialogs>)
@@ -100,6 +102,12 @@ const failureEvent = "saferm:failure"
 const reviewEvent = "saferm:review"
 ```
 
+<a name="windowName"></a>windowName names the application window, which owns the question of SafeRM Notify's setup.
+
+```go
+const windowName = "saferm"
+```
+
 <a name="adaptRequest"></a>
 ## func adaptRequest
 
@@ -163,6 +171,24 @@ func newApplicationMenu(windowService *WindowService) *application.Menu
 
 newApplicationMenu returns the macOS menu bar with the application’s About handler and the window service’s Learn More command.
 
+<a name="readOwner"></a>
+## func readOwner
+
+```go
+func readOwner() uintptr
+```
+
+readOwner returns the native handle of the application window, read on the main thread, or zero when the window does not exist.
+
+<a name="registerNotifierSetup"></a>
+## func registerNotifierSetup
+
+```go
+func registerNotifierSetup(app *application.App, window *application.WebviewWindow)
+```
+
+registerNotifierSetup arranges for setupNotifier to run once per launch. On Windows it runs when the Wails runtime in the application window reports that it is ready, which happens only after Wails has created the window: SafeRM Notify's question needs the window as its owner, and Wails can report that the application has started before the window exists. Elsewhere, where no question is asked, it runs when the application starts.
+
 <a name="runApplication"></a>
 ## func runApplication
 
@@ -170,16 +196,16 @@ newApplicationMenu returns the macOS menu bar with the application’s About han
 func runApplication() error
 ```
 
-runApplication forwards a second launch to the running application or starts the desktop window with its services. It returns any error from forwarding the launch or running the application.
+runApplication forwards a second launch to the running application or starts the desktop window with its services. On Windows, a launch that is not forwarded first requires the WebView2 Runtime and ends without a window when the runtime is missing. It returns any error from forwarding the launch, requiring the runtime, or running the application.
 
 <a name="setupNotifier"></a>
 ## func setupNotifier
 
 ```go
-func setupNotifier(_ *application.ApplicationEvent)
+func setupNotifier()
 ```
 
-setupNotifier handles application startup by calling desktop.Setup for this executable and logging any failure. It does nothing in a debug build.
+setupNotifier calls desktop.Setup for this executable, with the application window as the owner of its question, and logs any failure. It does nothing in a debug build.
 
 <a name="ActionLocation"></a>
 ## type ActionLocation
