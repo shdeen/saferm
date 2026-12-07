@@ -74,21 +74,31 @@ tasks:
       - '"{{.CHECKS_ENV}}/bin/python" -B scripts/desktop-checks.py "{{.CHECKS_DIR}}/saferm-app-server" "{{.CHECKS_DIR}}/saferm" "{{.CHECKS_DIR}}/desktop" README.md'
       - 'echo "Test directory kept for inspection: {{.CHECKS_DIR}}"'
   build:
-    desc: Build the desktop app, SafeRM Notify, and CLI for this operating system and architecture
+    desc: Build the desktop app, SafeRM Notify, and CLI for this operating system and architecture; set RELEASE_VERSION to build a release of that version
+    vars:
+      # The desktop app and the CLI report RELEASE_VERSION, when it is set, as their version. Go's build information
+      # carries no version of 2 or higher for this module.
+      VERSION_FLAG: '{{if .RELEASE_VERSION}}-X github.com/shdeen/saferm/internal/release.releaseVersion={{.RELEASE_VERSION}}{{end}}'
+      # Production builds of the Windows desktop programs open no console window.
+      GUI_FLAG: '{{if and (ne .DEV "true") (eq OS "windows")}}-H windowsgui{{end}}'
     cmds:
       - task: '{{if eq .CHECK_FRONTEND "true"}}test:frontend{{else}}frontend{{end}}'
       - cmd: '{{.WAILS_COMMAND}} generate syso -arch {{ARCH}} -icon build/windows/saferm.ico -manifest build/windows/saferm.exe.manifest -out cmd/saferm-app/rsrc_windows_{{ARCH}}.syso'
         platforms: [windows]
       - cmd: '{{.WAILS_COMMAND}} generate syso -arch {{ARCH}} -icon build/windows/saferm.ico -manifest build/windows/saferm.exe.manifest -out cmd/saferm-notify/rsrc_windows_{{ARCH}}.syso'
         platforms: [windows]
-      - go build {{if ne .DEV "true"}}-tags production -trimpath{{if eq OS "windows"}} -ldflags="-H windowsgui"{{end}}{{end}} -o "{{.OUTPUT}}" ./cmd/saferm-app
-      - go build {{if ne .DEV "true"}}-tags production -trimpath{{if eq OS "windows"}} -ldflags="-H windowsgui"{{end}}{{end}} -o "{{.NOTIFIER_OUTPUT}}" ./cmd/saferm-notify
-      - go build {{if ne .DEV "true"}}-tags production -trimpath{{end}} -o "{{.CLI_OUTPUT}}" ./cmd/saferm
+      # Go applies only the last -ldflags option, so each program receives all of its linker flags in one.
+      - go build {{if ne .DEV "true"}}-tags production -trimpath{{end}} -ldflags="{{.GUI_FLAG}} {{.VERSION_FLAG}}" -o "{{.OUTPUT}}" ./cmd/saferm-app
+      - go build {{if ne .DEV "true"}}-tags production -trimpath{{end}} -ldflags="{{.GUI_FLAG}}" -o "{{.NOTIFIER_OUTPUT}}" ./cmd/saferm-notify
+      - go build {{if ne .DEV "true"}}-tags production -trimpath{{end}} -ldflags="{{.VERSION_FLAG}}" -o "{{.CLI_OUTPUT}}" ./cmd/saferm
   package:
     desc: Check the frontend, build, and archive the native desktop app
     cmds:
       - task: test:frontend
+      # The programs report the package's version.
       - task: build
+        vars:
+          RELEASE_VERSION: '{{.VERSION}}'
       - task: package:prepare
       - task: package:archive
   package:prepare:
@@ -138,7 +148,6 @@ tasks:
     desc: Create the per-user Windows installer from built GUI, SafeRM Notify, and CLI executables
     platforms: [windows]
     cmds:
-      - '{{.WAILS_COMMAND}} generate webview2bootstrapper -dir "{{.BUILD_DIR}}"'
       - 'makensis /DBUILD_DIR="{{.PACKAGE_DIR}}" /DTARGET_ARCH={{ARCH}} /DPRODUCT_VERSION={{.VERSION}} build/windows/installer.nsi'
   package:linux:
     desc: Package built GUI, SafeRM Notify, and CLI executables as DEB and RPM

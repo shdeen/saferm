@@ -163,16 +163,17 @@ func dedupePaths(diagnostic string, cause error) string {
 	return diagnostic[:textStart] + pathErr.Err.Error() + diagnostic[textStart+len(systemText):]
 }
 
-// Version writes the version and a newline to the Output stream, or a JSON
-// object that holds the version when JSON is set.
-func (terminal Terminal) Version(version string) error {
+// Version writes the program's name, a space, the version, and a newline to the
+// Output stream. When JSON is set, it writes a JSON object that holds the version
+// alone.
+func (terminal Terminal) Version(program, version string) error {
 	if terminal.JSON {
 		return writeJSON(terminal.Output, struct {
 			Version string `json:"version"`
 		}{version})
 	}
 
-	if _, err := fmt.Fprintln(terminal.Output, version); err != nil {
+	if _, err := fmt.Fprintln(terminal.Output, program, version); err != nil {
 		return fmt.Errorf("%w: %w", errs.ErrOutputWrite, err)
 	}
 

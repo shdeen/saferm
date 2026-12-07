@@ -97,6 +97,9 @@ var (
 //   - ErrNotifierStop: SafeRM Notify could not be stopped.
 //   - ErrApplicationLaunch: the desktop application could not be opened.
 //   - ErrDocumentationOpen: the documentation could not be opened.
+//   - ErrWebViewRead: a WebView2 Runtime registration could not be read.
+//   - ErrWebViewDownload: the WebView2 Runtime download address could not be opened in the browser.
+//   - ErrMessageShow: a native message could not be shown.
 var (
 	ErrConfirmation        = errors.New(appstrings.Text("error.confirmation"))
 	ErrCommandUnfinished   = errors.New(appstrings.Text("error.commandUnfinished"))
@@ -111,4 +114,7 @@ var (
 	ErrNotifierStop        = errors.New(appstrings.Text("error.notifierStop"))
 	ErrApplicationLaunch   = errors.New(appstrings.Text("error.applicationLaunch"))
 	ErrDocumentationOpen   = errors.New(appstrings.Text("error.documentationOpen"))
+	ErrWebViewRead         = errors.New(appstrings.Text("error.webViewRead"))
+	ErrWebViewDownload     = errors.New(appstrings.Text("error.webViewDownload"))
+	ErrMessageShow         = errors.New(appstrings.Text("error.messageShow"))
 )

@@ -24,9 +24,11 @@ const setupFile = "notifications.setup"
 
 // Setup configures the notifier packaged with the GUI unless it is missing or the
 // registration marker already exists.
-//   - Registers the notifier to start at login.
-//   - Writes its executable path to a marker under the supplied home directory.
-func Setup(home, guiExecutable string) error {
+//   - Registers the notifier to start at login. On Windows, it first asks the user in a
+//     native message owned by the supplied window; other systems ignore the owner.
+//   - Writes the notifier's executable path, or the user's refusal, to a marker under the
+//     supplied home directory.
+func Setup(home, guiExecutable string, owner uintptr) error {
 	marker := filepath.Join(home, config.Directory, setupFile)
 	if _, err := os.Stat(marker); err == nil {
 		return nil
@@ -41,15 +43,16 @@ func Setup(home, guiExecutable string) error {
 		return fmt.Errorf("%q: %w: %w", notifierPath, errs.ErrNotifierSetup, err)
 	}
 
-	if err := registerNotifier(notifierPath); err != nil {
+	setupRecord, err := registerNotifier(notifierPath, owner)
+	if err != nil {
 		return err
 	}
 
-	if err := os.MkdirAll(filepath.Dir(marker), filesystem.PrivateDirectoryMode); err != nil {
+	if err = os.MkdirAll(filepath.Dir(marker), filesystem.PrivateDirectoryMode); err != nil {
 		return fmt.Errorf("%q: %w: %w", marker, errs.ErrNotifierSetup, err)
 	}
 
-	if err := os.WriteFile(marker, []byte(notifierPath+"\n"), filesystem.PrivateFileMode); err != nil {
+	if err = os.WriteFile(marker, []byte(setupRecord+"\n"), filesystem.PrivateFileMode); err != nil {
 		return fmt.Errorf("%q: %w: %w", marker, errs.ErrNotifierSetup, err)
 	}
 

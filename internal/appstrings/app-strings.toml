@@ -47,6 +47,9 @@ notifierSetup = "SafeRM Notify setup failed"
 applicationLaunch = "SafeRM could not be opened"
 documentationOpen = "the documentation could not be opened"
 notifierStop = "SafeRM Notify could not be stopped"
+webViewRead = "WebView2 registration read failed"
+webViewDownload = "WebView2 download address open failed"
+messageShow = "message display failed"
 
 [notice]
 configExists = "An active config file already exists. Use --reset to overwrite the current config."
@@ -132,6 +135,10 @@ delivery = "Notification unavailable"
 
 [dialog]
 select = "Select"
+webViewOffer = "SafeRM needs Microsoft Edge WebView2 to open. Choose OK to download Microsoft's Evergreen Bootstrapper. Run the downloaded installer, then open SafeRM again."
+webViewAddress = "SafeRM could not open your browser. To download Microsoft's Evergreen Bootstrapper, open this address in a browser:\n\n%s\n\nRun the downloaded installer, then open SafeRM again."
+webViewRead = "SafeRM could not check whether Microsoft Edge WebView2 is installed.\n\n%s"
+notifyConsent = "Start SafeRM Notify now and whenever you sign in so it can show approval requests?"
 
 [about]
 version = "Version %s"

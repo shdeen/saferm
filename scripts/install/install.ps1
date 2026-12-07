@@ -51,6 +51,7 @@ if (-not $installDirectory) {
 if ($installDirectory -notmatch '^[A-Za-z]:[\\/]' -or $installDirectory -match '["\r\n]') { throw $messages.invalid_directory }
 $installDirectory = [IO.Path]::GetFullPath($installDirectory).TrimEnd('\')
 $downloadDirectory = Join-Path ([IO.Path]::GetTempPath()) ('saferm-install-' + [Guid]::NewGuid().ToString('N'))
+$installationSucceeded = $false
 New-Item -ItemType Directory -Path $downloadDirectory | Out-Null
 try {
     $packageName = "saferm_${version}_windows_${architecture}.exe"
@@ -64,8 +65,16 @@ try {
     }
     Write-Host ($messages.installing -f $version, $architecture)
     # NSIS requires /D last and unquoted, including when its path contains spaces.
-    $installerProcess = Start-Process -FilePath $packagePath -ArgumentList "/S /D=$installDirectory" -Wait -PassThru
-    if ($installerProcess.ExitCode -ne 0) { throw ($messages.install_failed -f $installerProcess.ExitCode) }
+    $installerStartInfo = [Diagnostics.ProcessStartInfo]::new($packagePath, "/S /D=$installDirectory")
+    $installerStartInfo.UseShellExecute = $true
+    $installerProcess = [Diagnostics.Process]::Start($installerStartInfo)
+    try {
+        # Setup may restart SafeRM Notify. Only the setup process must exit.
+        $installerProcess.WaitForExit()
+        if ($installerProcess.ExitCode -ne 0) { throw ($messages.install_failed -f $installerProcess.ExitCode) }
+    } finally {
+        $installerProcess.Dispose()
+    }
     foreach ($executableName in @('saferm.exe', 'saferm-app.exe', 'saferm-notify.exe')) {
         $executablePath = Join-Path $installDirectory $executableName
         if (-not (Test-Path -LiteralPath $executablePath -PathType Leaf)) { throw ($messages.missing_executable -f $executablePath) }
@@ -75,10 +84,26 @@ try {
     if ($LASTEXITCODE -ne 0) { throw $messages.cli_failed }
     # The native installer updates the user's PATH; also update this terminal immediately.
     if ($env:Path.Split(';') -notcontains $installDirectory) { $env:Path = $env:Path.TrimEnd(';') + ';' + $installDirectory }
-    Write-Host ($messages.installed -f $version)
-    $resolvedCli = (Get-Command saferm -CommandType Application).Source
-    if ($resolvedCli -ne $cliPath) { Write-Warning ($messages.shadowed_path -f $resolvedCli, $cliPath) }
+    $installationSucceeded = $true
 } finally {
-    Remove-Item -LiteralPath $downloadDirectory -Recurse -Force
+    # Windows can briefly deny deletion of the executable after setup exits.
+    $cleanupTimer = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        try {
+            Remove-Item -LiteralPath $downloadDirectory -Recurse -Force
+            break
+        } catch [IO.IOException], [System.UnauthorizedAccessException] {
+            if ($cleanupTimer.Elapsed.TotalSeconds -ge 5) {
+                if ($installationSucceeded) { throw }
+                # Report the cleanup error and let the original installation error propagate.
+                Write-Warning -Message $_.ToString() -WarningAction Continue
+                break
+            }
+            Start-Sleep -Milliseconds 100
+        }
+    }
 }
+Write-Host ($messages.installed -f $version)
+$resolvedCli = (Get-Command saferm -CommandType Application).Source
+if ($resolvedCli -ne $cliPath) { Write-Warning ($messages.shadowed_path -f $resolvedCli, $cliPath) }
 }
