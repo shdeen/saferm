@@ -50,7 +50,7 @@ jobs:
       contents: read
       id-token: write
       actions: write
-    uses: ./.github/workflows/desktop.yml
+    uses: ./.github/workflows/test-and-package.yml
     with:
       run_tests: true
       run_installer_tests: true

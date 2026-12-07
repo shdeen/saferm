@@ -1,3 +1,23 @@
+# Tests SafeRM, builds its packages, and tests installing them, on Linux, macOS, and Windows for both AMD64 and ARM64; 
+# It also signs the macOS and Windows packages and notarizes the macOS ones.
+#
+# Jobs (in order of execution, all enabled):
+#   configure: validate inputs and install scripts' sources and test the release assembly.
+#   build: run the Go and frontend tests; build the packages on each platform. On macOS and Windows, jobs pass their
+#     binaries to the signing jobs instead of packaging them.
+#   sign-macos: sign the macOS app, then build its disk image and sign, notarize, and
+#     staple it.
+#   sign-windows: sign the Windows binaries, build installers and a signed uninstaller, and sign/check the installers.
+#   assemble: give each package its release filename, write checksums, then call `actions/upload-package` to create
+#     individual artifacts of each package.
+#   install: install each package on its platform and check the result. On Windows, check the upgrade from
+#     the previous release and the SafeRM Notify prompt, then check the signatures.
+#   install-rpm: install the RPM packages in a Fedora container.
+#   remove-intermediates: delete the artifacts that only carried files between jobs.
+#
+# Artifacts are named by release filename, such as saferm_0.2.1_windows_arm64.exe. Install jobs download them by those 
+# names, and release.yml downloads them by their saferm_<version>_ prefix. Checksums are used by release.yml to verify 
+# the packages.
 name: Test and package SafeRM
 
 on:
@@ -56,9 +76,11 @@ on:
         type: boolean
         default: false
       sign_artifacts:
+        description: Sign macOS and Windows binaries and packages; notarize macOS
         type: boolean
         default: true
       release_version:
+        description: Package version (MAJOR.MINOR.PATCH)
         type: string
         default: '0.1.0'
 
@@ -204,7 +226,7 @@ jobs:
           RELEASE_VERSION: ${{ needs.configure.outputs.version }}
           CHECK_FRONTEND: ${{ inputs.run_tests }}
         run: |
-          wails3 task build "CHECK_FRONTEND=$CHECK_FRONTEND"
+          wails3 task build "CHECK_FRONTEND=$CHECK_FRONTEND" "RELEASE_VERSION=$RELEASE_VERSION"
           wails3 task package:prepare "VERSION=$RELEASE_VERSION"
       - name: Archive binaries for signing
         if: needs.configure.outputs.package == 'true' && inputs.sign_artifacts && runner.os != 'Linux'
@@ -354,6 +376,10 @@ jobs:
     defaults:
       run:
         shell: pwsh
+    env:
+      TIMESTAMP_URL: http://timestamp.acs.microsoft.com
+      # Simple name of the validated identity in SafeRM's signing certificate.
+      RELEASE_SIGNER: Shalom Deen
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -388,13 +414,43 @@ jobs:
           files-folder-filter: exe
           files-folder-recurse: true
           file-digest: SHA256
-          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-rfc3161: ${{ env.TIMESTAMP_URL }}
           timestamp-digest: SHA256
-      - name: Verify payload signatures and build installers
+      - name: Prepare SignTool and the Artifact Signing DLL
+        env:
+          ARTIFACT_SIGNING_CLIENT_VERSION: 1.0.151
+          ARTIFACT_SIGNING_CLIENT_SHA256: 35375A4BC4E1102DA729FC3D8D9925F774C3BAAE6B8B7FF6398D948CA9AB0D8A
+          SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          CERTIFICATE_PROFILE: ${{ vars.AZURE_CERTIFICATE_PROFILE }}
+        run: |
+          # SignTool and the Artifact Signing DLL must match the runner's architecture.
+          if ($env:RUNNER_ARCH -ne 'X64') { throw "The signing tools are set up for X64, not $env:RUNNER_ARCH" }
+          $signTool = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" |
+            Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
+          # Artifact Signing needs SignTool 10.0.2261.755 or newer.
+          if ($null -eq $signTool -or $signTool.VersionInfo.FileVersionRaw -lt [version]'10.0.2261.755') {
+            throw "The Windows SDK has no SignTool 10.0.2261.755 or newer for x64: $signTool"
+          }
+          $clientPackage = Join-Path $env:RUNNER_TEMP 'artifact-signing-client.zip'
+          Invoke-WebRequest -OutFile $clientPackage -Uri ("https://api.nuget.org/v3-flatcontainer/microsoft.artifactsigning.client/" +
+            "$env:ARTIFACT_SIGNING_CLIENT_VERSION/microsoft.artifactsigning.client.$env:ARTIFACT_SIGNING_CLIENT_VERSION.nupkg")
+          $clientDigest = (Get-FileHash -Algorithm SHA256 -LiteralPath $clientPackage).Hash
+          if ($clientDigest -ne $env:ARTIFACT_SIGNING_CLIENT_SHA256) { throw "The Artifact Signing client package has the SHA-256 $clientDigest" }
+          $clientFolder = Join-Path $env:RUNNER_TEMP 'artifact-signing-client'
+          Expand-Archive -LiteralPath $clientPackage -DestinationPath $clientFolder
+          $metadataPath = Join-Path $env:RUNNER_TEMP 'artifact-signing-metadata.json'
+          [ordered]@{ Endpoint = $env:SIGNING_ENDPOINT; CodeSigningAccountName = $env:SIGNING_ACCOUNT; CertificateProfileName = $env:CERTIFICATE_PROFILE } |
+            ConvertTo-Json | Set-Content -LiteralPath $metadataPath
+          @(
+            "SIGNTOOL_PATH=$($signTool.FullName)"
+            "ARTIFACT_SIGNING_DLIB=$(Join-Path $clientFolder 'bin\x64\Azure.CodeSigning.Dlib.dll')"
+            "ARTIFACT_SIGNING_METADATA=$metadataPath"
+          ) | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Verify payload signatures and build the installers with a signed uninstaller
         env:
           RELEASE_VERSION: ${{ inputs.release_version }}
         run: |
-          New-Item -ItemType Directory -Path signed | Out-Null
           foreach ($targetArchitecture in @('amd64', 'arm64')) {
             foreach ($executableName in @('saferm-app.exe', 'saferm-notify.exe', 'saferm.exe')) {
               $executablePath = "windows/$targetArchitecture/$executableName"
@@ -403,14 +459,8 @@ jobs:
                 throw "$executablePath does not have a valid timestamped signature"
               }
             }
-            $wailsVersion = go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3
-            go run "github.com/wailsapp/wails/v3/cmd/wails3@$wailsVersion" generate webview2bootstrapper -dir "windows/$targetArchitecture"
-            if ($LASTEXITCODE -ne 0) { throw 'WebView2 bootstrapper download failed' }
-            $buildDirectory = (Resolve-Path "windows/$targetArchitecture").Path
-            makensis "/DBUILD_DIR=$buildDirectory" "/DTARGET_ARCH=$targetArchitecture" "/DPRODUCT_VERSION=$env:RELEASE_VERSION" build/windows/installer.nsi
-            if ($LASTEXITCODE -ne 0) { throw 'NSIS compilation failed' }
-            Copy-Item "$buildDirectory/saferm-app-windows-$targetArchitecture-setup.exe" signed/
           }
+          & ./build/windows/build-installers.ps1 -Version $env:RELEASE_VERSION -ExecutablesRoot windows -OutputFolder signed -RecordFolder installer-records
       - uses: azure/artifact-signing-action@v2
         with:
           endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
@@ -419,15 +469,14 @@ jobs:
           files-folder: ${{ github.workspace }}\signed
           files-folder-filter: exe
           file-digest: SHA256
-          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-rfc3161: ${{ env.TIMESTAMP_URL }}
           timestamp-digest: SHA256
-      - name: Verify installer signatures
+      - name: Check the signed installers against their records and a real installation
         run: |
-          foreach ($installer in Get-ChildItem signed/*.exe) {
-            $signature = Get-AuthenticodeSignature -LiteralPath $installer.FullName
-            if ($signature.Status -ne 'Valid' -or $null -eq $signature.TimeStamperCertificate) {
-              throw "$installer does not have a valid timestamped signature"
-            }
+          foreach ($targetArchitecture in @('amd64', 'arm64')) {
+            & ./build/windows/verify-installer.ps1 -Installer "signed/saferm-app-windows-$targetArchitecture-setup.exe" `
+              -Record "installer-records/$targetArchitecture-record.json" -Signer $env:RELEASE_SIGNER `
+              -WorkFolder (Join-Path $env:RUNNER_TEMP "installer-check-$targetArchitecture")
           }
       - uses: actions/upload-artifact@v7
         with:
@@ -542,15 +591,70 @@ jobs:
             arch: arm64
             extension: exe
     runs-on: ${{ matrix.runner }}
+    env:
+      # Lower version under which a Windows installer packages the release's own programs for the refusal case.
+      EARLIER_CANDIDATE_VERSION: '0.0.0'
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
       - uses: actions/download-artifact@v8
+        id: release-download
         with:
           name: saferm_${{ needs.configure.outputs.version }}_${{ matrix.platform }}_${{ matrix.arch }}.${{ matrix.extension }}
           path: release
+      - name: Download the previous release
+        id: previous-release
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.configure.outputs.version }}
+          TARGET_ARCH: ${{ matrix.arch }}
+        # Releases are published only in shdeen/saferm. The previous release is the newest published release with a lower
+        # version. Without one, the step sets no version, and the checks that follow run without an upgrade.
+        run: |
+          release_tags="$(gh release list --repo shdeen/saferm --exclude-drafts --exclude-pre-releases --limit 1000 --json tagName --jq '.[].tagName')"
+          previous_version="$(RELEASE_TAGS="$release_tags" python -B - <<'PYTHON'
+          import os
+          import re
+          release_version = tuple(int(part) for part in os.environ['RELEASE_VERSION'].split('.'))
+          published_versions = [tuple(int(part) for part in match.groups())
+                                for match in (re.fullmatch(r'v(\d+)\.(\d+)\.(\d+)', tag) for tag in os.environ['RELEASE_TAGS'].split()) if match]
+          earlier_versions = [version for version in published_versions if version < release_version]
+          if earlier_versions:
+              print('.'.join(str(part) for part in max(earlier_versions)))
+          PYTHON
+          )"
+          if [[ -z "$previous_version" ]]; then
+            echo "::warning::shdeen/saferm has no published release older than $RELEASE_VERSION, so this run checks no upgrade."
+            exit 0
+          fi
+          gh release download "v$previous_version" --repo shdeen/saferm --dir previous-release \
+            --pattern "saferm_${previous_version}_windows_${TARGET_ARCH}.exe" --pattern "saferm_${previous_version}_checksums.txt"
+          echo "version=$previous_version" >> "$GITHUB_OUTPUT"
+      - name: Package the release's programs under a lower version
+        id: earlier-candidate
+        if: runner.os == 'Windows' && needs.configure.outputs.version != env.EARLIER_CANDIDATE_VERSION
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.configure.outputs.version }}
+          TARGET_ARCH: ${{ matrix.arch }}
+        # The refusal case upgrades from an installation of a lower version that already asks about SafeRM Notify. This
+        # installer packages the release's own programs under that lower version. A release of that version itself has
+        # no lower version, and its refusal case runs without an upgrade.
+        run: |
+          choco install nsis --yes --no-progress
+          $programsFolder = Join-Path $env:RUNNER_TEMP 'earlier-candidate-programs'
+          & 7z x -bso0 -bsp0 "-o$programsFolder" -- "release/saferm_${env:RELEASE_VERSION}_windows_$env:TARGET_ARCH.exe" saferm-app.exe saferm-notify.exe saferm.exe
+          if ($LASTEXITCODE -ne 0) { throw "7-Zip could not extract the release's programs and exited with $LASTEXITCODE" }
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" -V2 "-DBUILD_DIR=$programsFolder" "-DTARGET_ARCH=$env:TARGET_ARCH" `
+            "-DPRODUCT_VERSION=$env:EARLIER_CANDIDATE_VERSION" build/windows/installer.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis exited with $LASTEXITCODE" }
+          New-Item -ItemType Directory -Path earlier-candidate | Out-Null
+          Move-Item -LiteralPath (Join-Path $programsFolder "saferm-app-windows-$env:TARGET_ARCH-setup.exe") `
+            -Destination "earlier-candidate/saferm_${env:EARLIER_CANDIDATE_VERSION}_windows_$env:TARGET_ARCH.exe"
       - name: Refresh Linux package information
         if: runner.os == 'Linux'
         run: sudo apt-get update
@@ -559,11 +663,61 @@ jobs:
         env:
           RELEASE_VERSION: ${{ needs.configure.outputs.version }}
           RELEASE_CHECKSUMS: ${{ needs.assemble.outputs.checksums }}
+          PREVIOUS_VERSION: ${{ steps.previous-release.outputs.version }}
           # Exercise Windows PowerShell 5.1, the default shell on supported Windows systems.
           SAFERM_TEST_POWERSHELL: powershell
         run: |
           printf '%s\n' "$RELEASE_CHECKSUMS" > "release/saferm_${RELEASE_VERSION}_checksums.txt"
-          python scripts/install/test-install.py release "$RELEASE_VERSION" "$RUNNER_TEMP/installer-test"
+          # Only the Windows jobs download a previous release, and only when an older release is published.
+          previous_release=()
+          if [[ -n "$PREVIOUS_VERSION" ]]; then
+            previous_release=(--previous-release-dir previous-release --previous-version "$PREVIOUS_VERSION")
+          fi
+          python scripts/install/test-install.py release "$RELEASE_VERSION" "$RUNNER_TEMP/installer-test" "${previous_release[@]}"
+      # The three Windows checks below run even after an earlier check fails, so that one run reports each of them.
+      - name: Check the installed release, its signatures, and the upgrade from the previous release
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.previous-release.outcome == 'success' }}
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.configure.outputs.version }}
+          SIGNATURES: ${{ inputs.sign_artifacts && 'verify' || 'skip' }}
+          PREVIOUS_VERSION: ${{ steps.previous-release.outputs.version }}
+        run: |
+          previous_release=()
+          if [[ -n "$PREVIOUS_VERSION" ]]; then
+            previous_release=(--previous-release-dir previous-release --previous-version "$PREVIOUS_VERSION")
+          fi
+          python -B scripts/install/test-install.py release "$RELEASE_VERSION" "$RUNNER_TEMP/installed-release" --installed-release --signatures "$SIGNATURES" \
+            "${previous_release[@]}"
+      - name: Check the installed release's cases that need the desktop
+        if: ${{ !cancelled() && runner.os == 'Windows' && contains(fromJSON('["success", "skipped"]'), steps.earlier-candidate.outcome) }}
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.configure.outputs.version }}
+          SIGNATURES: ${{ inputs.sign_artifacts && 'verify' || 'skip' }}
+          EARLIER_CANDIDATE_OUTCOME: ${{ steps.earlier-candidate.outcome }}
+        run: |
+          earlier_candidate=()
+          if [[ "$EARLIER_CANDIDATE_OUTCOME" == success ]]; then
+            earlier_candidate=(--earlier-candidate-dir earlier-candidate --earlier-candidate-version "$EARLIER_CANDIDATE_VERSION")
+          fi
+          python -B scripts/install/test-install.py release "$RELEASE_VERSION" "$RUNNER_TEMP/installed-release-desktop" --installed-release --signatures "$SIGNATURES" \
+            --desktop "${earlier_candidate[@]}"
+      - name: Check the packaged SafeRM Notify consent
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.release-download.outcome == 'success' }}
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.configure.outputs.version }}
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          # A folder name with a space checks that the Run value quotes the path of SafeRM Notify.
+          $installFolder = Join-Path $env:LOCALAPPDATA 'Programs\Safe RM'
+          $setup = (Resolve-Path -LiteralPath "release/saferm_${env:RELEASE_VERSION}_windows_$env:TARGET_ARCH.exe").Path
+          # Setup reads /D= as the rest of its command line, so the folder is not quoted.
+          $setupProcess = Start-Process -FilePath $setup -ArgumentList "/S /D=$installFolder" -Wait -PassThru
+          if ($setupProcess.ExitCode -ne 0) { throw "Setup exited with $($setupProcess.ExitCode)" }
+          python -B scripts/install/test-install.py --notify-consent (Join-Path $installFolder 'saferm-app.exe')
+          if ($LASTEXITCODE -ne 0) { throw "The consent cases exited with $LASTEXITCODE" }
       - name: Retain installer output
         if: failure()
         uses: actions/upload-artifact@v7
