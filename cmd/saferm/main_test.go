@@ -8,7 +8,7 @@ package main
 //  5. CLI move replacement: Both force spellings request recoverable replacement without bypassing review.
 //  6. No command: A command line that names no command shows the root help page, whatever the history holds, and an unknown command name fails with that name.
 //  7. List limit: The list command shows the newest actions up to the configured limit or the limit given, counts the matches it leaves out, and returns every action as JSON unless a positive limit is given.
-//  8. Version forms: The version command and both version switches write the same single line without reading settings or opening history. A version switch given with a command is refused before the command runs, except that the command's help option still shows its help page.
+//  8. Version forms: The version command and both version switches write the same single line, the command's name followed by a space and the version, without reading settings or opening history. A version switch given with a command is refused before the command runs, except that the command's help option still shows its help page.
 //  9. Flag placement: The CLI parses options before, between, and after positional inputs.
 //  10. Option scope: Operational options are available only on applicable commands.
 
@@ -495,12 +495,12 @@ func TestListLimit(t *testing.T) {
 // Test class: Core.
 // Test kind: Permanent.
 // What is under test:
-// The version command and both root version switches produce the same nonempty line
-// even with malformed settings. JSON version output contains that line without its
-// newline. Each root switch with config --setup --reset returns ErrInputInvalid,
-// writes a diagnostic, and produces no result. With config --help it prints config
-// help. The configuration remains the only file in the SafeRM directory and its
-// contents stay intact.
+// The version command and both root version switches produce the same single line
+// even with malformed settings. That line is saferm, a space, and the version that
+// JSON version output contains, which is not empty. Each root switch with config
+// --setup --reset returns ErrInputInvalid, writes a diagnostic, and produces no
+// result. With config --help it prints config help. The configuration remains the
+// only file in the SafeRM directory and its contents stay intact.
 func TestVersionForms(t *testing.T) {
 	home := cliHome(t)
 	configPath := filepath.Join(home, config.Directory, config.Filename)
@@ -526,8 +526,8 @@ func TestVersionForms(t *testing.T) {
 		Version string `json:"version"`
 	}
 
-	if err := json.Unmarshal([]byte(invokeCLI(t, "", true, "version")), &versionJSON); err != nil || versionJSON.Version+"\n" != versionLine {
-		t.Errorf("✗ version JSON: %+v, %v", versionJSON, err)
+	if err := json.Unmarshal([]byte(invokeCLI(t, "", true, "version")), &versionJSON); err != nil || versionJSON.Version == "" || "saferm "+versionJSON.Version+"\n" != versionLine {
+		t.Errorf("✗ version JSON and version line: %+v, %v, %q", versionJSON, err, versionLine)
 	}
 
 	for _, versionSwitch := range []string{"--version", "-v"} {

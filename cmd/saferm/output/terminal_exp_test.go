@@ -76,7 +76,7 @@ func TestOutputFailures(t *testing.T) {
 		t.Errorf("✗ recorded actions after refused output: %+v, %v", history.Actions, err)
 	}
 
-	if err := (Terminal{Output: refusedOutput}).Version("1.2.3"); !errors.Is(err, errs.ErrOutputWrite) {
+	if err := (Terminal{Output: refusedOutput}).Version("saferm", "1.2.3"); !errors.Is(err, errs.ErrOutputWrite) {
 		t.Errorf("✗ version with a refused output: %v", err)
 	}
 

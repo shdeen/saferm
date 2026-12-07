@@ -1357,8 +1357,9 @@ def root_command_line(shared_commands):
 
 
 def version_forms(shared_commands):
-    """Check the version command and flags against the executable's module version with malformed
-    configuration text and no history database."""
+    """Check that the version command and flags write saferm and the executable's module version on
+    one line with malformed configuration text and no history database, and that the JSON form holds
+    that version alone."""
     # Kind: permanent.
     commands = new_home(shared_commands, 'version-forms')
     build_information = subprocess.run(['go', 'version', '-m', commands.binary], stdout=subprocess.PIPE, text=True, check=True).stdout
@@ -1370,14 +1371,14 @@ def version_forms(shared_commands):
     settings.write_text('invalid = [')
     for version_form in (['version'], ['--version'], ['-v']):
         shown = text_output(commands, *version_form)
-        assert shown.stdout == stamped_version + '\n' and shown.stderr == '', (version_form, shown)
+        assert shown.stdout == 'saferm ' + stamped_version + '\n' and shown.stderr == '', (version_form, shown)
     assert json.loads(text_output(commands, 'version', '--json').stdout) == {'version': stamped_version}
     for version_switch in ('--version', '-v'):
         refused = text_output(commands, version_switch, 'config', '--setup', '--reset', answer='y\n', exit_code=1)
         assert refused.stdout == '' and commands.catalog['error']['inputInvalid'] in refused.stderr, refused
         assert text_output(commands, version_switch, 'config', '--help').stdout == text_output(commands, 'help', 'config').stdout != ''
     assert sorted(path.name for path in settings.parent.iterdir()) == ['config.toml'] and settings.read_text() == 'invalid = ['
-    print('PASS: version, --version, and -v print the stamped version (' + stamped_version + ') without settings or history')
+    print('PASS: version, --version, and -v print saferm and the stamped version (' + stamped_version + ') without settings or history')
 
 
 # Catalog keys for the columns in a text history list, in display order.

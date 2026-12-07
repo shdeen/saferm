@@ -841,7 +841,7 @@ def version_and_documentation(desktop):
             opener_path.write_text('#!/bin/sh\nprintf %s "$1" > "' + str(opened_address) + '"\n')
             opener_path.chmod(0o755)
         home.environment['PATH'] = str(opener_directory) + ':' + home.environment['PATH']
-        version = subprocess.run([desktop.command, 'version'], env=home.environment, capture_output=True, text=True, check=True).stdout.strip()
+        version = json.loads(subprocess.run([desktop.command, 'version', '--json'], env=home.environment, capture_output=True, text=True, check=True).stdout)['version']
         page = home.open()
         page.get_by_role('button', name=labels['help'], exact=True).click()
         expect(page.get_by_text(format_text(labels['helpVersion'], version=version), exact=True)).to_be_visible()

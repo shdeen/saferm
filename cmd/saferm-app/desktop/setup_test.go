@@ -20,7 +20,7 @@ import (
 // Setup returns nil and creates no marker when the notifier executable is absent.
 func TestUnpackagedGUI(t *testing.T) {
 	home := t.TempDir()
-	if err := Setup(home, filepath.Join(home, "saferm-app")); err != nil {
+	if err := Setup(home, filepath.Join(home, "saferm-app"), 0); err != nil {
 		t.Errorf("✗ unpackaged GUI setup: %v", err)
 	}
 
@@ -52,7 +52,7 @@ func TestExistingSetup(t *testing.T) {
 		t.Fatalf("💣 setup marker: %v", err)
 	}
 
-	if err := Setup(home, filepath.Join(home, "saferm-app")); err != nil {
+	if err := Setup(home, filepath.Join(home, "saferm-app"), 0); err != nil {
 		t.Errorf("✗ subsequent GUI launch: %v", err)
 	}
 
